@@ -37,7 +37,7 @@ export function routeAccount(accounts, capability) {
   if (!pool.length) return null;
   const score = a => {
     const pi = pref.indexOf(a.platform);
-    return (a.status === "busy" ? 1000 : 0) + (pi < 0 ? 100 : pi * 10) - (a.quota ?? 0) / 100;
+    return (a.status === "busy" ? 1000 : 0) + (pi < 0 ? 100 : pi * 10) - (a.quota ?? 100) / 100;
   };
   return [...pool].sort((x, y) => score(x) - score(y))[0];
 }
@@ -54,15 +54,59 @@ export function buildHandoff({ task, capability, accountName, constraints, evide
     "验收标准: " + (acceptance || "产出回主号验收;不合格由主号改交接包重派。"),
   ].join("\n");
 }
+// Local-calendar date string (YYYY-MM-DD). Task timestamps are UTC ISO,
+// but "today" for the user is local time (e.g. Asia/Shanghai), so compare
+// by local date components, not by UTC string prefix.
+export function localDateStr(d) {
+  const p = n => String(n).padStart(2, "0");
+  return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
+}
 export function todaySummary(tasks, todayStr) {
-  const t = tasks.filter(x => (x.createdAt || "").startsWith(todayStr));
+  const t = (tasks || []).filter(x => {
+    const d = new Date(x.createdAt || "");
+    return !isNaN(d) && localDateStr(d) === todayStr;
+  });
   return {
     total: t.length,
-    running: t.filter(x => x.status === "running").length,
+    // queued (Codex queue) counts as in-progress, same as running
+    running: t.filter(x => x.status === "running" || x.status === "queued").length,
     done: t.filter(x => x.status === "done").length,
   };
 }
 export function slugId(name) {
   const s = String(name || "account").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-  return (s || "account") + "-" + Date.now().toString(36);
+  // time + random: same-millisecond adds must not collide, because the id
+  // names the account's isolated profile directory (collision = shared login)
+  const rand = Math.random().toString(36).slice(2, 8);
+  return (s || "account") + "-" + Date.now().toString(36) + rand;
+}
+export function isHttpUrl(u) {
+  try { const p = new URL(String(u || "").trim()); return p.protocol === "http:" || p.protocol === "https:"; }
+  catch { return false; }
+}
+// Clamp a quota input; empty/invalid keeps the previous value instead of 0.
+export function clampQuota(v, prev) {
+  if (v === "" || v === null || v === undefined) return prev ?? 100;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return prev ?? 100;
+  return Math.max(0, Math.min(100, Math.round(n)));
+}
+// Validate/repair persisted state so a corrupt or old state.json can never
+// blank the app: bad shapes fall back to defaults, current must exist.
+export function normalizeState(raw, fallback) {
+  const base = fallback || { accounts: defaultAccounts(), tasks: [], platforms: PLATFORMS, queueDir: "", current: "muse-main" };
+  let s = raw;
+  if (typeof raw === "string") { try { s = JSON.parse(raw); } catch { return { ...base }; } }
+  if (!s || typeof s !== "object") return { ...base };
+  const accounts = Array.isArray(s.accounts) && s.accounts.length && s.accounts.every(a => a && a.id && a.name)
+    ? s.accounts : base.accounts;
+  const platforms = Array.isArray(s.platforms) && s.platforms.length && s.platforms.every(p => p && p.id && p.name)
+    ? s.platforms : base.platforms;
+  const tasks = Array.isArray(s.tasks) ? s.tasks.filter(t => t && t.id && t.title) : [];
+  const current = accounts.some(a => a.id === s.current) ? s.current
+    : (accounts.find(a => a.id === "muse-main") || accounts[0]).id;
+  return {
+    accounts, platforms, tasks, current,
+    queueDir: typeof s.queueDir === "string" && s.queueDir ? s.queueDir : base.queueDir,
+  };
 }

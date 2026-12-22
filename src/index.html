@@ -13,16 +13,16 @@ header h1{font-size:17px}
 .spacer{flex:1}
 .master-dot{color:#38a169;font-size:13px}
 main{flex:1;display:flex;min-height:0}
-aside.left{width:248px;background:#fff;border-right:1px solid #e2e8f0;padding:12px;overflow-y:auto;flex:none}
+aside.left{width:262px;background:#fff;border-right:1px solid #e2e8f0;padding:12px;overflow-y:auto;flex:none}
 .hub{background:#f0f5ff;border:1px solid #dbe7fd;border-radius:12px;padding:10px;margin-bottom:10px}
 .hub h3{font-size:13px;margin-bottom:8px;display:flex;justify-content:space-between}
 .hub h3 a{color:#718096;font-weight:400;font-size:12px;cursor:pointer}
 .plats{display:flex;gap:6px;flex-wrap:wrap}
-.plat{width:34px;text-align:center;cursor:pointer}
+.plat{width:48px;text-align:center;cursor:pointer}
 .plat .ic{width:32px;height:32px;border-radius:9px;color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;position:relative;margin:0 auto}
 .plat .ic i{position:absolute;right:-2px;bottom:-2px;width:9px;height:9px;border-radius:50%;background:#a0aec0;border:2px solid #fff}
 .plat .ic i.on{background:#38a169}
-.plat span{font-size:10px;color:#4a5568;display:block;margin-top:2px;white-space:nowrap}
+.plat span{width:54px;margin-left:-3px;font-size:9.5px;letter-spacing:-.2px;color:#4a5568;display:block;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .plat.add .ic{background:#fff;border:1.5px dashed #a0aec0;color:#718096;font-size:16px}
 .btnrow{display:flex;gap:8px;margin-bottom:12px}
 button{border:1px solid #cbd5e0;background:#fff;border-radius:9px;padding:8px 12px;cursor:pointer;font-size:13px;font-family:inherit}
@@ -34,7 +34,7 @@ button.primary:hover{background:#1a5fd0}
 .acct.sel{background:#eaf1fe;border-color:#bcd3fb}
 .acct .row{display:flex;align-items:center;gap:9px}
 .avatar{width:34px;height:34px;border-radius:10px;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex:none}
-.acct .name{font-size:14px;font-weight:600;flex:1;white-space:nowrap;overflow:hidden}
+.acct .name{font-size:14px;font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dot{width:9px;height:9px;border-radius:50%;flex:none}
 .tag{display:inline-block;font-size:11px;background:#ebf4ff;color:#2b6cb0;border-radius:6px;padding:1px 7px;margin:5px 0 0 43px}
 .quota{display:flex;align-items:center;gap:7px;margin:6px 0 0 43px;font-size:11px;color:#718096}
@@ -47,7 +47,7 @@ section.center{flex:1;position:relative;min-width:0;background:#fff}
 aside.right{width:320px;background:#fff;border-left:1px solid #e2e8f0;padding:14px;overflow-y:auto;flex:none}
 aside.right h3{font-size:15px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center}
 .task{border:1px solid #e2e8f0;border-radius:12px;padding:11px 13px;margin-bottom:10px}
-.task .t{display:flex;justify-content:space-between;align-items:center;font-weight:600;font-size:14px}
+.task .t{display:flex;justify-content:space-between;align-items:center;gap:8px;font-weight:600;font-size:14px;word-break:break-all}
 .pill{font-size:11px;border-radius:20px;padding:2px 9px}
 .pill.running{background:#ebf4ff;color:#2b6cb0}.pill.done{background:#c6f6d5;color:#276749}
 .pill.queued{background:#edf2f7;color:#4a5568}.pill.blocked{background:#fed7d7;color:#9b2c2c}
@@ -59,14 +59,14 @@ aside.right h3{font-size:15px;margin-bottom:10px;display:flex;justify-content:sp
 #newTask{width:100%;padding:12px;font-size:14px}
 .modal{position:fixed;inset:0;background:rgba(26,32,44,.45);display:none;align-items:center;justify-content:center;z-index:50}
 .modal.open{display:flex}
-.sheet{background:#fff;border-radius:16px;padding:22px;width:480px;max-height:88vh;overflow-y:auto}
+.sheet{background:#fff;border-radius:16px;padding:22px;width:min(480px,92vw);max-height:88vh;overflow-y:auto}
 .sheet h2{font-size:17px;margin-bottom:14px}
 .sheet label{display:block;font-size:13px;color:#4a5568;margin:11px 0 5px}
 .sheet input,.sheet select,.sheet textarea{width:100%;border:1px solid #cbd5e0;border-radius:9px;padding:9px 11px;font-size:14px;font-family:inherit}
 .sheet textarea{min-height:84px;resize:vertical}
 .sheet .foot{display:flex;gap:9px;margin-top:18px}
 .sheet .foot button{flex:1;padding:11px}
-.mrow{display:flex;align-items:center;gap:8px;border:1px solid #e2e8f0;border-radius:10px;padding:9px 11px;margin-bottom:8px;font-size:13px}
+.mrow{display:flex;align-items:center;gap:8px;min-width:0;border:1px solid #e2e8f0;border-radius:10px;padding:9px 11px;margin-bottom:8px;font-size:13px}
 .mrow input[type=number]{width:64px;padding:5px}
 .mrow select{width:auto;padding:5px}
 .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#1a202c;color:#fff;padding:10px 20px;border-radius:24px;font-size:13px;display:none;z-index:99}
@@ -113,7 +113,7 @@ aside.right h3{font-size:15px;margin-bottom:10px;display:flex;justify-content:sp
 <div class="toast" id="toast"></div>
 
 <script type="module">
-import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId } from "./logic.js";
+import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, normalizeState, isHttpUrl, clampQuota, localDateStr } from "./logic.js";
 const T = window.__TAURI__?.core;
 const invoke = async (cmd, args) => { if (!T) throw new Error("browser-preview"); return T.invoke(cmd, args); };
 let state = { accounts: defaultAccounts(), tasks: [], platforms: PLATFORMS, queueDir: "E:\\muse\\agent-queue", current: "muse-main" };
@@ -125,19 +125,26 @@ const statusName = s => ({available:"可用",busy:"忙碌",quota_empty:"额度�
 function toast(msg){ const t=$("toast"); t.textContent=msg; t.style.display="block"; setTimeout(()=>t.style.display="none",2600); }
 
 async function load(){
-  try { const raw = await invoke("load_state"); if (raw) state = { ...state, ...JSON.parse(raw) }; }
-  catch(e){ const raw = localStorage.getItem("uac-state"); if (raw) state = { ...state, ...JSON.parse(raw) }; }
-  render(); selectAccount(state.current || "muse-main", false);
+  let raw = null;
+  try { raw = await invoke("load_state"); }
+  catch(e){ try { raw = localStorage.getItem("uac-state"); } catch(_){} }
+  if (raw) state = normalizeState(raw, state);
+  render(); selectAccount(state.current, false);
 }
+let saveWarned = false;
 async function save(){
   const raw = JSON.stringify(state);
-  try { await invoke("save_state", { raw }); } catch(e){ localStorage.setItem("uac-state", raw); }
+  try { await invoke("save_state", { raw }); }
+  catch(e){
+    if (T && !saveWarned){ saveWarned = true; toast("状态保存失败,检查安装目录是否可写(建议装 E 盘)"); }
+    try { localStorage.setItem("uac-state", raw); } catch(_){}
+  }
 }
 
 function render(){
   $("plats").innerHTML = state.platforms.map(p => {
     const on = state.accounts.some(a => a.platform === p.id && a.status === "available");
-    return `<div class="plat" data-plat="${p.id}" title="${esc(p.name)}"><div class="ic" style="background:${p.color}">${esc(p.short)}<i class="${on?"on":""}"></i></div><span>${esc(p.name)}</span></div>`;
+    return `<div class="plat" data-plat="${esc(p.id)}" title="${esc(p.name)}"><div class="ic" style="background:${esc(p.color)}">${esc(p.short)}<i class="${on?"on":""}"></i></div><span>${esc(p.name)}</span></div>`;
   }).join("") + `<div class="plat add" id="addPlat"><div class="ic">+</div><span>添加平台</span></div>`;
   document.querySelectorAll("[data-plat]").forEach(el => el.onclick = () => {
     const a = state.accounts.find(x => x.platform === el.dataset.plat);
@@ -147,8 +154,8 @@ function render(){
 
   const sorted = [...state.accounts].sort((a,b) => (b.pinned?1:0)-(a.pinned?1:0));
   $("accounts").innerHTML = sorted.map(a => `
-    <div class="acct ${a.id===state.current?"sel":""}" data-acct="${a.id}">
-      <div class="row"><div class="avatar" style="background:${plat(a.platform).color}">${esc(plat(a.platform).short)}</div>
+    <div class="acct ${a.id===state.current?"sel":""}" data-acct="${esc(a.id)}">
+      <div class="row"><div class="avatar" style="background:${esc(plat(a.platform).color)}">${esc(plat(a.platform).short)}</div>
       <div class="name">${esc(a.name)}${a.id==="muse-main"?" 👑":""}</div>
       <div class="dot" style="background:${statusColor(a.status)}" title="${statusName(a.status)}"></div></div>
       <span class="tag">${esc(a.capability)}</span>
@@ -162,18 +169,18 @@ function render(){
     <div class="task"><div class="t"><span>${esc(t.title)}</span><span class="pill ${t.status}">${pill[t.status]||t.status}</span></div>
     <div class="sub">${esc(t.capability)} → ${esc(t.accountName)}<br>${esc((t.createdAt||"").replace("T"," ").slice(0,16))}${t.result?"<br>结果: "+esc(t.result):""}</div>
     <div class="acts">
-      <button data-act="copy" data-id="${t.id}">复制交接包</button>
-      <button data-act="goto" data-id="${t.id}">切到账号</button>
-      ${t.status!=="done"?`<button data-act="done" data-id="${t.id}">回填完成</button>`:""}
+      <button data-act="copy" data-id="${esc(t.id)}">复制交接包</button>
+      <button data-act="goto" data-id="${esc(t.id)}">切到账号</button>
+      ${t.status!=="done"?`<button data-act="done" data-id="${esc(t.id)}">回填完成</button>`:""}
     </div></div>`).join("") || `<p class="hint">暂无派单。点下面新建,或在主号聊天里下令。</p>`;
   document.querySelectorAll("[data-act]").forEach(b => b.onclick = () => taskAction(b.dataset.act, b.dataset.id));
-  const s = todaySummary(state.tasks, new Date().toISOString().slice(0,10));
+  const s = todaySummary(state.tasks, localDateStr(new Date()));
   $("sumTotal").textContent = s.total; $("sumRun").textContent = s.running; $("sumDone").textContent = s.done;
 }
 
 async function taskAction(act, id){
   const t = state.tasks.find(x => x.id === id); if (!t) return;
-  if (act === "copy"){ await navigator.clipboard.writeText(t.handoff); toast("交接包已复制,切到账号粘贴确认发送"); }
+  if (act === "copy"){ try { await navigator.clipboard.writeText(t.handoff); toast("交接包已复制,切到账号粘贴确认发送"); } catch(e){ toast("复制失败,请重试"); } }
   if (act === "goto") selectAccount(t.accountId);
   if (act === "done") openResult(t);
 }
@@ -228,6 +235,7 @@ function closeModal(){
   if (a && a.url) invoke("open_account", { id: a.id, url: a.url, ...centerRect() }).catch(()=>{});
 }
 $("modal").addEventListener("click", e => { if (e.target === $("modal")) closeModal(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && $("modal").classList.contains("open")) closeModal(); });
 
 function openAddAccount(presetPlat){
   openModal(`<h2>添加账号</h2>
@@ -235,14 +243,18 @@ function openAddAccount(presetPlat){
     <label>账号别名(自己能认的叫法,不写密码)</label><input id="fName" placeholder="如 Muse生图2号">
     <label>能力</label><select id="fCap">${CAPABILITIES.map(c=>`<option>${c}</option>`).join("")}</select>
     <label>官方页面地址(留空=占位记账)</label><input id="fUrl">
-    <div class="foot"><button onclick="document.getElementById('modal').classList.remove('open')">取消</button>
+    <div class="foot"><button id="fCancel">取消</button>
     <button class="primary" id="fOk">添加并打开登录</button></div>`);
+  $("fCancel").onclick = closeModal;
   const syncUrl = () => { $("fUrl").value = plat($("fPlat").value).url || ""; };
   $("fPlat").onchange = syncUrl; syncUrl();
   $("fOk").onclick = () => {
     const name = $("fName").value.trim(); if (!name) return toast("先起个别名");
+    if (state.accounts.some(a => a.name === name)) return toast("已有同名账号,换个能区分的别名");
+    const url = $("fUrl").value.trim();
+    if (url && !isHttpUrl(url)) return toast("官方页面地址要以 http:// 或 https:// 开头");
     const a = { id: slugId($("fPlat").value), platform: $("fPlat").value, name, capability: $("fCap").value,
-      status: "available", quota: 100, quotaAt: "", pinned: false, url: $("fUrl").value.trim() };
+      status: "available", quota: 100, quotaAt: "", pinned: false, url };
     state.accounts.push(a); save(); closeModal(); selectAccount(a.id);
     toast("已添加,在官方页面手动登录即可");
   };
@@ -255,34 +267,40 @@ function openAddPlatform(){
   $("pCancel").onclick = closeModal;
   $("pOk").onclick = () => {
     const name = $("pName").value.trim(); if (!name) return toast("先填平台名");
-    state.platforms.push({ id: slugId(name), name, short: name.slice(0,1), color: "#4a5568", url: $("pUrl").value.trim() });
+    if (state.platforms.some(p => p.name === name)) return toast("已有这个平台");
+    const purl = $("pUrl").value.trim();
+    if (purl && !isHttpUrl(purl)) return toast("官方页面地址要以 http:// 或 https:// 开头");
+    state.platforms.push({ id: slugId(name), name, short: name.slice(0,1), color: "#4a5568", url: purl });
     save(); render(); closeModal();
   };
 }
 function openManage(){
   openModal(`<h2>账号管理</h2><p class="hint">改状态和额度(手动登记),保存后路由自动跳过不可用号。主控号永不接单。</p><br>` +
-    state.accounts.map(a => `<div class="mrow"><b style="flex:1">${esc(a.name)}</b>
-      <select data-st="${a.id}">${["available","busy","quota_empty","offline"].map(s=>`<option value="${s}" ${a.status===s?"selected":""}>${statusName(s)}</option>`).join("")}</select>
-      额度 <input type="number" min="0" max="100" value="${a.quota??100}" data-q="${a.id}">%
-      ${a.id!=="muse-main"?`<button data-del="${a.id}">删除</button>`:""}</div>`).join("") +
+    state.accounts.map(a => `<div class="mrow"><b style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(a.name)}">${esc(a.name)}</b>
+      <select data-st="${esc(a.id)}">${["available","busy","quota_empty","offline"].map(s=>`<option value="${s}" ${a.status===s?"selected":""}>${statusName(s)}</option>`).join("")}</select>
+      额度 <input type="number" min="0" max="100" value="${a.quota??100}" data-q="${esc(a.id)}">%
+      ${a.id!=="muse-main"?`<button data-del="${esc(a.id)}">删除</button>`:""}</div>`).join("") +
     `<label>Codex 队列目录</label><input id="qDir" value="${esc(state.queueDir)}">
      <div class="foot"><button id="mCancel">取消</button><button class="primary" id="mOk">保存</button></div>`);
   $("mCancel").onclick = closeModal;
   document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => {
     if (!confirm("删除这个账号登记?隔离目录里的登录态不会被程序删除,需手动清理。")) return;
-    state.accounts = state.accounts.filter(x => x.id !== b.dataset.del); save(); render(); openManage();
+    const wasCurrent = state.current === b.dataset.del;
+    state.accounts = state.accounts.filter(x => x.id !== b.dataset.del);
+    if (wasCurrent) state.current = "muse-main";
+    save(); render(); openManage();
   });
   $("mOk").onclick = () => {
     document.querySelectorAll("[data-st]").forEach(s => state.accounts.find(x=>x.id===s.dataset.st).status = s.value);
     document.querySelectorAll("[data-q]").forEach(s => { const a=state.accounts.find(x=>x.id===s.dataset.q);
-      a.quota = Math.max(0, Math.min(100, Number(s.value)||0)); a.quotaAt = new Date().toISOString(); });
+      a.quota = clampQuota(s.value, a.quota); a.quotaAt = new Date().toISOString(); });
     state.queueDir = $("qDir").value.trim() || state.queueDir;
     save(); render(); closeModal(); toast("已保存");
   };
 }
 function openNewTask(){
   openModal(`<h2>新建派单指令</h2>
-    <label>能力(自动路由到可用账号)</label><select id="tCap">${Object.keys({生视频:1,生图:1,审查:1,代码:1,写文:1}).map(c=>`<option>${c}</option>`).join("")}</select>
+    <label>能力(自动路由到可用账号)</label><select id="tCap">${CAPABILITIES.filter(c=>c!=="主控").map(c=>`<option>${c}</option>`).join("")}</select>
     <label>任务标题</label><input id="tTitle" placeholder="如 镜5生成一条">
     <label>任务说明</label><textarea id="tBody" placeholder="要产出什么,写具体"></textarea>
     <label>约束/规矩摘录(可空,默认带主号规矩)</label><textarea id="tCons" style="min-height:52px"></textarea>
@@ -296,7 +314,7 @@ function openNewTask(){
     if (!acct) return toast("没有可用的" + cap + "账号,先在账号管理改状态/额度");
     const handoff = buildHandoff({ task: title + "\n" + $("tBody").value.trim(), capability: cap,
       accountName: acct.name, constraints: $("tCons").value.trim(), acceptance: $("tAcc").value.trim() });
-    const task = { id: "task-" + Date.now().toString(36), title, capability: cap, accountId: acct.id,
+    const task = { id: slugId("task"), title, capability: cap, accountId: acct.id,
       accountName: acct.name, status: acct.platform === "codex" ? "queued" : "running",
       createdAt: new Date().toISOString(), handoff, result: "" };
     state.tasks.push(task); save(); render();

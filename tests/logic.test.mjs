@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { defaultAccounts, routeAccount, buildHandoff, todaySummary } from "../src/logic.js";
+import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, isHttpUrl, clampQuota, normalizeState, localDateStr } from "../src/logic.js";
 const acc = defaultAccounts();
 let n = 0; const ok = (name, fn) => { fn(); n++; console.log("PASS", name); };
 ok("video routes to doubao first (busy last resort still chosen if only busy video? muse-video available wins)", () => {
@@ -34,5 +34,91 @@ ok("today summary counts", () => {
     { createdAt: "2026-12-21T11:00", status: "done" },
   ], "2026-12-22");
   assert.deepEqual(s, { total: 2, running: 1, done: 1 });
+});
+// ---- expanded white-box coverage ----
+ok("busy is last resort, not excluded", () => {
+  const a = defaultAccounts();
+  a.find(x => x.id === "muse-video-1").status = "busy";
+  assert.equal(routeAccount(a, "生视频").id, "doubao-video-1"); // both busy -> platform pref
+});
+ok("quota_empty status skipped even with quota left", () => {
+  const a = defaultAccounts();
+  const d = a.find(x => x.id === "doubao-video-1"); d.status = "quota_empty"; d.quota = 90;
+  assert.equal(routeAccount(a, "生视频").id, "muse-video-1");
+});
+ok("higher quota wins within same platform pref", () => {
+  const a = defaultAccounts();
+  a.push({ id: "muse-image-2", platform: "muse", name: "生图2", capability: "生图", status: "available", quota: 95 });
+  assert.equal(routeAccount(a, "生图").id, "muse-image-2");
+});
+ok("unknown capability and empty pool return null", () => {
+  assert.equal(routeAccount(acc, "不存在的能力"), null);
+  assert.equal(routeAccount([], "生图"), null);
+});
+ok("master excluded even if capability relabelled", () => {
+  const a = defaultAccounts();
+  a.find(x => x.id === "muse-main").capability = "生图";
+  a.find(x => x.id === "muse-image-1").status = "offline";
+  assert.equal(routeAccount(a, "生图"), null);
+});
+ok("handoff defaults and custom fields", () => {
+  const h = buildHandoff({ task: "T", capability: "代码", accountName: "Codex", constraints: "C1", evidence: "E1", acceptance: "A1" });
+  assert.ok(h.includes("约束: C1") && h.includes("证据/材料: E1") && h.includes("验收标准: A1") && h.includes("待决项"));
+  const d = buildHandoff({});
+  assert.ok(d.includes("遵循主号全部内容") && d.includes("回主号验收"));
+});
+ok("summary counts queued as running, ignores bad dates", () => {
+  const now = new Date(); const today = localDateStr(now);
+  const s = todaySummary([
+    { createdAt: now.toISOString(), status: "queued" },
+    { createdAt: now.toISOString(), status: "blocked" },
+    { createdAt: "not-a-date", status: "running" },
+    { createdAt: "", status: "done" },
+  ], today);
+  assert.deepEqual(s, { total: 2, running: 1, done: 0 });
+  assert.deepEqual(todaySummary(null, today), { total: 0, running: 0, done: 0 });
+});
+ok("slugId unique in same millisecond and path-safe", () => {
+  const ids = new Set(Array.from({ length: 500 }, () => slugId("muse")));
+  assert.equal(ids.size, 500);
+  assert.ok([...ids].every(id => /^[a-z0-9-]+$/.test(id)));
+  assert.ok(/^[a-z0-9-]+$/.test(slugId("../../etc/passwd")));
+  assert.ok(slugId("").startsWith("account-"));
+  assert.ok(slugId("豆包").startsWith("account-"));
+});
+ok("isHttpUrl only allows http/https", () => {
+  assert.ok(isHttpUrl("https://muse.ai/") && isHttpUrl(" http://x.com "));
+  assert.ok(!isHttpUrl("javascript:alert(1)") && !isHttpUrl("file:///etc/passwd") && !isHttpUrl("") && !isHttpUrl("muse.ai"));
+});
+ok("clampQuota bounds and empty keeps previous", () => {
+  assert.equal(clampQuota("150", 50), 100);
+  assert.equal(clampQuota("-5", 50), 0);
+  assert.equal(clampQuota("", 42), 42);
+  assert.equal(clampQuota("abc", 42), 42);
+  assert.equal(clampQuota("33.6", 50), 34);
+});
+ok("normalizeState repairs corrupt/old state", () => {
+  const fb = { accounts: defaultAccounts(), tasks: [], platforms: PLATFORMS, queueDir: "Q", current: "muse-main" };
+  assert.equal(normalizeState("{broken json", fb).accounts.length, 7);
+  assert.equal(normalizeState(null, fb).current, "muse-main");
+  assert.equal(normalizeState({ accounts: "x", platforms: 1, tasks: {} }, fb).platforms.length, 6);
+  const s = normalizeState({ accounts: defaultAccounts(), platforms: PLATFORMS, tasks: [{ id: "t1", title: "x" }, { bad: 1 }], current: "deleted-acct", queueDir: "" }, fb);
+  assert.equal(s.current, "muse-main");
+  assert.equal(s.tasks.length, 1);
+  assert.equal(s.queueDir, "Q");
+  const good = normalizeState(JSON.stringify({ accounts: defaultAccounts(), platforms: PLATFORMS, tasks: [], current: "codex-local", queueDir: "D:\\q" }), fb);
+  assert.equal(good.current, "codex-local");
+  assert.equal(good.queueDir, "D:\\q");
+});
+ok("default data integrity", () => {
+  const ids = acc.map(a => a.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.equal(acc.filter(a => a.pinned).length, 1);
+  assert.ok(acc.every(a => CAPABILITIES.includes(a.capability)));
+  assert.ok(acc.every(a => !a.url || isHttpUrl(a.url)));
+  assert.ok(acc.every(a => a.quota >= 0 && a.quota <= 100));
+  const pids = PLATFORMS.map(p => p.id);
+  assert.equal(new Set(pids).size, pids.length);
+  assert.ok(acc.every(a => pids.includes(a.platform)));
 });
 console.log("ALL TESTS PASS", n);
