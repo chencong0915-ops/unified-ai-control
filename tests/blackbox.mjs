@@ -75,14 +75,26 @@ try {
   check("left rail collapses narrower", w1 < w0, `${w0}->${w1}`);
   check("collapsed rail keeps clickable accounts", await ev(
     `document.querySelectorAll("#leftBar [data-acct]").length >= 3`));
-  check("collapsed hub is platform icon strip, not wide/hidden", await ev(
-    `(()=>{const h=document.querySelector("#leftBar .hub"),ps=[...document.querySelectorAll("#plats .plat")].filter(e=>e.offsetParent!==null);
-      if(!h||h.offsetParent===null||h.offsetWidth>56||ps.length<3)return false;
-      const a=ps[0].getBoundingClientRect(),b=ps[1].getBoundingClientRect();
-      return Math.abs(a.left-b.left)<2&&b.top>a.bottom-2&&
-        getComputedStyle(ps[0].querySelector("span")).display==="none"&&
-        getComputedStyle(document.querySelector("#leftBar .hub h3")).display==="none"})()`),
-    await ev(`document.querySelector("#leftBar .hub")?.offsetWidth`));
+  check("collapsed avatars fully inside rail, uniform radius, no double ring", await ev(
+    `(()=>{const l=document.getElementById("leftBar"),lr=l.getBoundingClientRect();
+      const avs=[...document.querySelectorAll("#leftBar .avatar")];
+      if(!avs.length)return false;
+      return avs.every(a=>{const r=a.getBoundingClientRect(),cs=getComputedStyle(a);
+        return r.left>=lr.left+2&&r.right<=lr.left+l.clientWidth-2&&
+          cs.borderTopLeftRadius===cs.borderTopRightRadius&&
+          cs.borderTopRightRadius===cs.borderBottomRightRadius&&
+          cs.boxShadow==="none"})})()`),
+    await ev(`(()=>{const l=document.getElementById("leftBar");return l.clientWidth+" "+[...document.querySelectorAll("#leftBar .avatar")].map(a=>Math.round(a.getBoundingClientRect().right-l.getBoundingClientRect().left)).join(",")})()`));
+  check("collapsed hub is single AI平台整合 entry, no platform icons", await ev(
+    `(()=>{const e=document.getElementById("hubEntry"),ps=document.getElementById("plats");
+      return e&&e.offsetParent!==null&&e.textContent.includes("平台")&&
+        getComputedStyle(ps).display==="none"})()`));
+  await ev(`document.getElementById("hubEntry").click()`);
+  await sleep(300);
+  check("clicking hub entry expands rail with platforms", await ev(
+    `!document.getElementById("leftBar").classList.contains("collapsed")&&document.getElementById("plats").offsetParent!==null`));
+  await ev(`document.getElementById("toggleLeft").click()`);
+  await sleep(300);
   check("collapsed rail toggle fixed-size and centered", await ev(
     `(()=>{const b=document.getElementById("toggleLeft").getBoundingClientRect(),l=document.getElementById("leftBar").getBoundingClientRect();
       return b.width===42&&Math.abs((b.left+b.width/2)-(l.left+document.getElementById("leftBar").clientWidth/2))<2})()`));

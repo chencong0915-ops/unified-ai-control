@@ -39,11 +39,11 @@ button.primary:hover{background:#1a5fd0}
 .acct:hover{background:#f7fafc}
 .acct.sel{background:#eaf1fe;border-color:#bcd3fb}
 .acct .row{display:flex;align-items:center;gap:9px}
-.avatar-wrap{position:relative;flex:none;width:36px;height:36px}
-.avatar{width:36px;height:36px;border-radius:11px;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;overflow:hidden}
+.avatar-wrap{position:relative;flex:none;width:36px;height:36px;overflow:visible}
+.avatar{width:36px;height:36px;border-radius:50%;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;overflow:hidden}
 .avatar img{width:100%;height:100%;object-fit:cover;display:block}
-.avatar-wrap .plat-badge{position:absolute;left:-4px;top:-4px;min-width:15px;height:15px;padding:0 3px;border-radius:8px;background:#fff;color:#2b6cb0;border:1.5px solid #cbd5e0;font-size:9px;font-weight:700;display:flex;align-items:center;justify-content:center}
-.acct .dot{position:absolute;right:-3px;bottom:-3px;width:11px;height:11px;border:2px solid #fff;z-index:2}
+.avatar-wrap .plat-badge{position:absolute;left:-3px;top:-3px;z-index:3;min-width:15px;height:15px;padding:0 3px;border-radius:8px;background:#fff;color:#2b6cb0;border:1.5px solid #cbd5e0;font-size:9px;font-weight:700;display:flex;align-items:center;justify-content:center}
+.acct .dot{position:absolute;right:-2px;bottom:-2px;width:11px;height:11px;border:2px solid #fff;z-index:2}
 #railTip{position:fixed;z-index:120;background:#1a202c;color:#fff;border-radius:9px;padding:8px 11px;font-size:12px;line-height:1.55;pointer-events:none;display:none;box-shadow:0 6px 20px rgba(0,0,0,.25);max-width:240px}
 #railTip b{font-size:13px}
 .crop-box{position:relative;user-select:none;touch-action:none;cursor:crosshair;background:#111;border-radius:10px;overflow:hidden}
@@ -62,13 +62,12 @@ section.center{flex:1;position:relative;min-width:0;background:#fff}
 aside.left,aside.right{transition:width .18s ease;scrollbar-gutter:stable}
 aside.left::-webkit-scrollbar,aside.right::-webkit-scrollbar{width:8px}
 aside.left::-webkit-scrollbar-thumb,aside.right::-webkit-scrollbar-thumb{background:#cbd5e0;border-radius:4px}
-aside.left.collapsed{width:68px;padding:10px 7px}
-aside.left.collapsed .acct{border-radius:14px;margin-bottom:4px}
+aside.left.collapsed{width:78px;padding:10px 6px}
+aside.left.collapsed .acct{border-radius:16px;margin-bottom:4px;border:2px solid transparent}
 aside.left.collapsed .acct.sel{background:#dbeafe;border:2px solid #1f6feb;box-shadow:0 2px 10px rgba(31,111,235,.28)}
-aside.left.collapsed .acct.sel .avatar{box-shadow:0 0 0 2px #fff,0 0 0 4px #1f6feb}
 aside.left.collapsed .acct:hover{background:#eef4ff}
 aside.left.collapsed .avatar-wrap,aside.left.collapsed .avatar{width:42px;height:42px}
-aside.left.collapsed .avatar{border-radius:13px;font-size:13px}
+aside.left.collapsed .avatar{border-radius:50%;font-size:13px}
 aside.left.collapsed .group-h{font-size:0;text-align:center;margin:9px 0 5px;letter-spacing:0}
 aside.left.collapsed .group-h::after{content:attr(data-short);display:inline-block;font-size:10px;color:#718096;background:#edf2f7;border-radius:8px;padding:1px 7px}
 body.dark aside.left.collapsed .acct.sel{background:#273449;border-color:#5b8cff}
@@ -76,14 +75,12 @@ body.dark aside.left.collapsed .group-h::after{background:#374151;color:#cbd5e0}
 body.dark .acct .dot{border-color:#1f2937}
 aside.left.collapsed .btnrow,aside.left.collapsed .hint,
 aside.left.collapsed .acct .name,aside.left.collapsed .acct .tag,aside.left.collapsed .acct .quota{display:none}
-aside.left.collapsed .hub{padding:7px 3px;margin-bottom:8px;border-radius:14px}
-aside.left.collapsed .hub h3{display:none}
-aside.left.collapsed .plats{flex-direction:column;align-items:center;flex-wrap:nowrap;gap:6px}
-aside.left.collapsed .plat{width:42px}
-aside.left.collapsed .plat .ic{width:34px;height:34px;border-radius:11px}
-aside.left.collapsed .plat span{display:none}
-aside.left.collapsed .plat:not(.has-acct):not(.add){display:none}
-aside.left.collapsed .acct{padding:7px 3px}
+.hub-entry{display:none}
+aside.left.collapsed .hub{padding:6px 4px;margin-bottom:8px;border-radius:14px;text-align:center}
+aside.left.collapsed .hub h3,aside.left.collapsed .plats{display:none}
+aside.left.collapsed .hub-entry{display:block;width:100%;padding:9px 2px;border:1px solid #bcd3fb;background:#fff;color:#2b6cb0;border-radius:12px;font-size:12px;font-weight:700;line-height:1.5;cursor:pointer}
+aside.left.collapsed .hub-entry:hover{background:#dbeafe}
+aside.left.collapsed .acct{padding:6px 2px}
 aside.left.collapsed .acct .row{justify-content:center}
 aside.right.collapsed{width:48px;padding:14px 6px}
 aside.right.collapsed .tabs,aside.right.collapsed #tasks,aside.right.collapsed .summary,
@@ -145,6 +142,7 @@ body.dark .board .col{background:#273449}.wall{display:grid;grid-template-column
     <div class="hub">
       <h3>AI 平台整合 <a id="hubManage">管理 &gt;</a></h3>
       <div class="plats" id="plats"></div>
+      <button class="hub-entry" id="hubEntry" title="AI平台整合，点击展开">AI<br>平台<br>整合</button>
     </div>
     <div class="btnrow">
       <button class="primary" id="btnAddAcct">+ 添加账号</button>
@@ -478,7 +476,7 @@ $("hubManage").onclick = openManage;
 $("newTask").onclick = openNewTask;
 $("allTasks").onclick = () => toast("任务都在右栏,最近 8 条;完整记录在 data/state.json");
 // ---- quota auto-grab (zero manual routine) + auto-update ----
-const APP_VERSION = "0.4.9";
+const APP_VERSION = "0.4.10";
 $("verTag").textContent = "v" + APP_VERSION;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let ocrWorker = null;
@@ -665,6 +663,7 @@ function applyRails(){
     if (a && a.url) invoke("layout_account", { id: a.id, ...centerRect() }).catch(()=>{}); }, 220);
 }
 $("toggleLeft").onclick = () => { state.ui.leftCollapsed = !state.ui.leftCollapsed; save(); applyRails(); };
+$("hubEntry").onclick = () => { state.ui.leftCollapsed = false; save(); applyRails(); };
 $("toggleRight").onclick = () => { state.ui.rightCollapsed = !state.ui.rightCollapsed; save(); applyRails(); };
 const _render0 = render;
 
