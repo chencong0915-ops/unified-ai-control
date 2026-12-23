@@ -1,0 +1,107 @@
+// Blackbox: headless Chromium (CDP) real clicks on src/index.html.
+// Usage: CHROME_BIN=/path/to/chrome node tests/blackbox.mjs [screenshot.png]
+import { spawn } from "node:child_process";
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const chrome = process.env.CHROME_BIN
+  || `${process.env.HOME}/.cache/ms-playwright/chromium-1260/chrome-linux64/chrome`;
+const shot = process.argv[2] || "/tmp/uac-blackbox.png";
+const port = 9333;
+// ES modules are CORS-blocked on file://; serve src/ over localhost like Tauri does.
+const server = http.createServer((req,res)=>{
+  const f = path.join(root,"src", req.url==="/"?"index.html":decodeURIComponent(req.url.split("?")[0]));
+  fs.readFile(f,(e,d)=>{ if(e){res.writeHead(404);res.end();return;}
+    res.writeHead(200,{"Content-Type":f.endsWith(".js")?"text/javascript":"text/html"});res.end(d); });
+});
+await new Promise(r=>server.listen(0,"127.0.0.1",r));
+const httpPort = server.address().port;
+const proc = spawn(chrome, ["--headless=new", "--no-sandbox", "--disable-gpu",
+  `--remote-debugging-port=${port}`, "--window-size=1440,900", "about:blank"],
+  { stdio: "ignore" });
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let fails = 0, n = 0;
+const check = (name, cond, detail = "") => {
+  if (cond) { n++; console.log("PASS blackbox:", name); }
+  else { fails++; console.log("FAIL blackbox:", name, detail); }
+};
+try {
+  let targets;
+  for (let i = 0; i < 50; i++) {
+    try { targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json(); break; }
+    catch { await sleep(200); }
+  }
+  const ws = new WebSocket(targets[0].webSocketDebuggerUrl);
+  await new Promise(r => ws.onopen = r);
+  let id = 0; const pending = new Map(); const errors = [];
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+    if (m.method === "Runtime.exceptionThrown")
+      errors.push(m.params.exceptionDetails?.exception?.description || "exception");
+  };
+  const send = (method, params = {}) => new Promise(r => {
+    pending.set(++id, r); ws.send(JSON.stringify({ id, method, params }));
+  });
+  const ev = async expr => {
+    const m = await send("Runtime.evaluate",
+      { expression: expr, returnByValue: true, awaitPromise: true });
+    if (m.result?.exceptionDetails) throw new Error(JSON.stringify(m.result.exceptionDetails));
+    return m.result?.result?.value;
+  };
+  await send("Runtime.enable"); await send("Page.enable");
+  await send("Page.navigate", { url: `http://127.0.0.1:${httpPort}/index.html` });
+  await sleep(1500);
+
+  check("page loads, brand + version tag", await ev(
+    `document.title.includes("山水相逢") && document.getElementById("verTag").textContent.includes("v")`),
+    await ev(`document.title + " / " + document.getElementById("verTag")?.textContent`));
+  check("accounts rendered incl 3 sub accounts", await ev(
+    `["胡政翰","胡怡君","高政翰"].every(x=>document.getElementById("accounts").textContent.includes(x))`));
+  check("quota bars + forecast rendered", await ev(
+    `document.getElementById("accounts").textContent.includes("额度")`));
+  check("avatars are two-char labels, not all M", await ev(
+    `[...document.querySelectorAll("#accounts .avatar")].some(a=>a.textContent.trim().length>=2)`));
+
+  const w0 = await ev(`document.getElementById("leftBar").offsetWidth`);
+  await ev(`document.getElementById("toggleLeft").click()`);
+  await sleep(300);
+  const w1 = await ev(`document.getElementById("leftBar").offsetWidth`);
+  check("left rail collapses narrower", w1 < w0, `${w0}->${w1}`);
+  check("collapsed rail keeps clickable accounts", await ev(
+    `document.querySelectorAll("#leftBar [data-acct]").length >= 3`));
+  await ev(`document.getElementById("toggleRight").click()`);
+  await sleep(300);
+  check("right rail collapses", await ev(
+    `document.getElementById("rightBar").classList.contains("collapsed")`));
+  await ev(`document.getElementById("toggleLeft").click();document.getElementById("toggleRight").click()`);
+  await sleep(300);
+  check("rails expand back", await ev(
+    `!document.getElementById("leftBar").classList.contains("collapsed")`));
+
+  // Dispatch: open new-task, preview routing, create task
+  await ev(`document.getElementById("newTask")?.click() || [...document.querySelectorAll("button")].find(b=>b.textContent.includes("派单"))?.click()`);
+  await sleep(400);
+  check("dispatch dialog opens with route preview", await ev(
+    `!!document.getElementById("tTitle")`),
+    await ev(`document.getElementById("modal")?.textContent.slice(0,80)`));
+  await ev(`(()=>{const t=document.getElementById("tTitle");t.value="门禁黑盒派单";t.dispatchEvent(new Event("input",{bubbles:true}));})()`);
+  await sleep(300);
+  check("route preview names an account", await ev(
+    `(document.getElementById("routePreview")?.textContent||"").length>0`),
+    await ev(`document.getElementById("routePreview")?.textContent`));
+  await ev(`document.getElementById("tOk").click()`);
+  await sleep(500);
+  check("task created in right rail", await ev(
+    `document.getElementById("tasks").textContent.includes("门禁黑盒派单")`));
+
+  const s = await send("Page.captureScreenshot", { format: "png" });
+  fs.writeFileSync(shot, Buffer.from(s.result.data, "base64"));
+  check("no page JS exceptions", errors.length === 0, errors.join(" | ").slice(0, 200));
+  ws.close();
+} finally { proc.kill(); server.close(); }
+console.log(fails ? `BLACKBOX FAILED ${fails}` : `BLACKBOX PASS ${n}`, "shot:", shot);
+process.exit(fails ? 1 : 0);

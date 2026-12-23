@@ -458,7 +458,7 @@ $("hubManage").onclick = openManage;
 $("newTask").onclick = openNewTask;
 $("allTasks").onclick = () => toast("任务都在右栏,最近 8 条;完整记录在 data/state.json");
 // ---- quota auto-grab (zero manual routine) + auto-update ----
-const APP_VERSION = "0.4.3";
+const APP_VERSION = "0.4.4";
 $("verTag").textContent = "v" + APP_VERSION;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let ocrWorker = null;

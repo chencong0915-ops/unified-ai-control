@@ -250,3 +250,7 @@ ok("square crop clamps to screenshot", () => {
   assert.deepEqual(squareCrop(100, 100, -40, -40, 200, 200), { x: 60, y: 60, side: 40 });
 });
 console.log("ALL TESTS PASS", n);
+// Release gate (version drift / ASCII installer / update+migration safeguards).
+// CI already runs this file, so the gate blocks bad builds with no workflow change.
+import { execFileSync } from "node:child_process";
+execFileSync(process.execPath, [new URL("./release-gate.mjs", import.meta.url).pathname], { stdio: "inherit" });
