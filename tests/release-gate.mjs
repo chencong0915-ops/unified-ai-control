@@ -158,6 +158,24 @@ check("webview2-com/windows pinned to lockfile versions",
   && cargoTomlText.includes('version = "=0.62.2"')
   && cargoLock.includes('"webview2-com",') && cargoLock.includes('"windows",'));
 
+
+// ---- 7. Anti-freeze (v0.4.4 freeze: sync commands on main thread ran
+// curl/PowerShell with no deadline; window went "not responding").
+for (const cmd of ["capture_region","fetch_api_quota","check_update","install_update","vault_set","vault_get","backup_archive","restore_archive"])
+  check(`blocking command ${cmd} is async off main thread`,
+    mainRs.includes(`async fn ${cmd}(`) && mainRs.includes(`${cmd}_impl`));
+check("subprocess hard timeout kills hung child",
+  mainRs.includes("run_out_t") && mainRs.includes("command timeout after") && mainRs.includes("child.kill()"));
+check("no unbounded wait_with_output",
+  !mainRs.includes(".wait_with_output("));
+check("update download bounded under 300s",
+  mainRs.includes('"--max-time", "280"'));
+check("frontend update check has timeout + reentry guard",
+  indexHtml.includes("checkingUpdate") && indexHtml.includes("installingUpdate")
+  && indexHtml.includes("检查更新超时"));
+check("auto update check every 30min not 6h",
+  indexHtml.includes("30 * 60 * 1000") && !indexHtml.includes("6 * 60 * 60 * 1000"));
+
 // ---- 5. Optional live update-chain check (--online) ----
 if (process.argv.includes("--online")) {
   const { createHash } = await import("node:crypto");

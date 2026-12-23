@@ -437,7 +437,12 @@ fn hidden(cmd: &mut Command) -> &mut Command {
     }
     cmd
 }
-fn run_out(mut cmd: Command, stdin_data: Option<&str>) -> Result<String, String> {
+// Hard timeout: a hung curl/PowerShell must never freeze the app (v0.4.4
+// freeze: sync commands ran these on the main thread, wait_with_output had
+// no deadline, update download allowed 600s). Child is killed on timeout;
+// stdout/stderr are drained on threads so a full pipe cannot deadlock.
+fn run_out_t(mut cmd: Command, stdin_data: Option<&str>, secs: u64) -> Result<String, String> {
+    use std::io::Read as _;
     hidden(&mut cmd);
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     if stdin_data.is_some() { cmd.stdin(Stdio::piped()); }
@@ -447,12 +452,42 @@ fn run_out(mut cmd: Command, stdin_data: Option<&str>) -> Result<String, String>
             let _ = si.write_all(data.as_bytes());
         }
     }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).to_string())
+    let mut so = child.stdout.take();
+    let mut se = child.stderr.take();
+    let t_out = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        if let Some(r) = so.as_mut() { let _ = r.read_to_end(&mut b); }
+        b
+    });
+    let t_err = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        if let Some(r) = se.as_mut() { let _ = r.read_to_end(&mut b); }
+        b
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    let status = loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(st) => break st,
+            None => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("command timeout after {}s (killed)", secs));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    };
+    let stdout = t_out.join().unwrap_or_default();
+    let stderr = t_err.join().unwrap_or_default();
+    if status.success() {
+        Ok(String::from_utf8_lossy(&stdout).to_string())
     } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().chars().take(300).collect())
+        Err(String::from_utf8_lossy(&stderr).trim().chars().take(300).collect())
     }
+}
+fn run_out(cmd: Command, stdin_data: Option<&str>) -> Result<String, String> {
+    run_out_t(cmd, stdin_data, 30)
 }
 
 #[tauri::command]
@@ -585,14 +620,18 @@ async fn capture_quota_view(app: tauri::AppHandle, id: String) -> Result<String,
 // Screenshot a physical-pixel screen region (the embedded account page area)
 // via built-in .NET System.Drawing; returns base64 PNG for local OCR.
 #[tauri::command]
-fn capture_region(x: i32, y: i32, w: i32, h: i32) -> Result<String, String> {
+async fn capture_region(x: i32, y: i32, w: i32, h: i32) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || capture_region_impl(x, y, w, h))
+        .await.map_err(|e| e.to_string())?
+}
+fn capture_region_impl(x: i32, y: i32, w: i32, h: i32) -> Result<String, String> {
     if w < 50 || h < 50 || w > 8000 || h > 8000 { return Err("bad region".to_string()); }
     let script = format!(
         "Add-Type -AssemblyName System.Drawing; $b=New-Object System.Drawing.Bitmap({w},{h}); $g=[System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen({x},{y},0,0,([System.Drawing.Size]::new({w},{h}))); $ms=New-Object System.IO.MemoryStream; $b.Save($ms,[System.Drawing.Imaging.ImageFormat]::Png); [Convert]::ToBase64String($ms.ToArray())"
     );
     let mut cmd = Command::new("powershell");
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
-    let out = run_out(cmd, None)?;
+    let out = run_out_t(cmd, None, 20)?;
     let b64: String = out.chars().filter(|c| !c.is_whitespace()).collect();
     if b64.len() < 100 { return Err("capture empty".to_string()); }
     Ok(b64)
@@ -601,7 +640,11 @@ fn capture_region(x: i32, y: i32, w: i32, h: i32) -> Result<String, String> {
 // Try the usual OpenAI-compatible gateway quota endpoints with the user's
 // own key (kept only in local state.json, sent only to the gateway itself).
 #[tauri::command]
-fn fetch_api_quota(base: String, key: String) -> Result<Vec<String>, String> {
+async fn fetch_api_quota(base: String, key: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || fetch_api_quota_impl(base, key))
+        .await.map_err(|e| e.to_string())?
+}
+fn fetch_api_quota_impl(base: String, key: String) -> Result<Vec<String>, String> {
     let base = base.trim().trim_end_matches('/').to_string();
     if !base.starts_with("https://") { return Err("base must be https".to_string()); }
     if key.contains('"') || key.contains('\n') || key.is_empty() { return Err("bad key".to_string()); }
@@ -617,7 +660,7 @@ fn fetch_api_quota(base: String, key: String) -> Result<Vec<String>, String> {
         let url = format!("{}{}", base, p);
         let mut cmd = Command::new("curl");
         cmd.args(["-s", "--max-time", "12", "-K", "-", &url]);
-        if let Ok(body) = run_out(cmd, Some(&cfg)) {
+        if let Ok(body) = run_out_t(cmd, Some(&cfg), 15) {
             if body.contains('{') { bodies.push(body); }
         }
     }
@@ -631,10 +674,14 @@ const UPDATE_MANIFEST: &str =
     "https://github.com/chencong0915-ops/unified-ai-control/releases/latest/download/latest.json";
 
 #[tauri::command]
-fn check_update() -> Result<Option<UpdateInfo>, String> {
+async fn check_update() -> Result<Option<UpdateInfo>, String> {
+    tauri::async_runtime::spawn_blocking(check_update_impl)
+        .await.map_err(|e| e.to_string())?
+}
+fn check_update_impl() -> Result<Option<UpdateInfo>, String> {
     let mut cmd = Command::new("curl");
     cmd.args(["-sL", "--fail", "--max-time", "15", "-A", "ShanshuiDispatch", UPDATE_MANIFEST]);
-    let body = run_out(cmd, None)?;
+    let body = run_out_t(cmd, None, 20)?;
     let j: serde_json::Value = serde_json::from_str(&body)
         .map_err(|_| "update manifest unreadable (repo not public yet?)".to_string())?;
     let get = |k: &str| j.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -663,7 +710,11 @@ fn percent_decode(s: &str) -> String {
 }
 
 #[tauri::command]
-fn install_update(url: String, sha256: String) -> Result<(), String> {
+async fn install_update(url: String, sha256: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || install_update_impl(url, sha256))
+        .await.map_err(|e| e.to_string())?
+}
+fn install_update_impl(url: String, sha256: String) -> Result<(), String> {
     // Only ever install from this project's own GitHub Release.
     if !url.starts_with("https://github.com/chencong0915-ops/unified-ai-control/releases/download/") {
         return Err("update url not trusted".to_string());
@@ -689,13 +740,13 @@ fn install_update(url: String, sha256: String) -> Result<(), String> {
     let mut downloaded = false;
     for cand in &candidates {
         let mut cmd = Command::new("curl");
-        cmd.args(["-sL", "--fail", "--max-time", "600", "-A", "ShanshuiDispatch", "-o", &dest_s, cand]);
-        if run_out(cmd, None).is_ok() { downloaded = true; break; }
+        cmd.args(["-sL", "--fail", "--max-time", "280", "-A", "ShanshuiDispatch", "-o", &dest_s, cand]);
+        if run_out_t(cmd, None, 300).is_ok() { downloaded = true; break; }
     }
     if !downloaded { return Err("update download failed (404/network); download manually from GitHub Releases".to_string()); }
     let mut cmd = Command::new("certutil");
     cmd.args(["-hashfile", &dest_s, "SHA256"]);
-    let hashed = run_out(cmd, None)?;
+    let hashed = run_out_t(cmd, None, 60)?;
     let got: String = hashed.lines().nth(1).unwrap_or("")
         .chars().filter(|c| c.is_ascii_hexdigit()).collect::<String>().to_lowercase();
     if got != want { return Err("sha256 mismatch, update aborted".to_string()); }
@@ -746,7 +797,11 @@ fn dpapi(encrypt: bool, value: &str) -> Result<String, String> {
     Ok(v)
 }
 #[tauri::command]
-fn vault_set(label: String, secret: String) -> Result<(), String> {
+async fn vault_set(label: String, secret: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || vault_set_impl(label, secret))
+        .await.map_err(|e| e.to_string())?
+}
+fn vault_set_impl(label: String, secret: String) -> Result<(), String> {
     let label = label.trim().to_string();
     if label.is_empty() || secret.is_empty() { return Err("label/secret empty".to_string()); }
     let mut map = vault_read();
@@ -760,7 +815,11 @@ fn vault_list() -> Result<Vec<String>, String> {
     Ok(labels)
 }
 #[tauri::command]
-fn vault_get(label: String) -> Result<String, String> {
+async fn vault_get(label: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || vault_get_impl(label))
+        .await.map_err(|e| e.to_string())?
+}
+fn vault_get_impl(label: String) -> Result<String, String> {
     let enc = vault_read().get(&label).and_then(|v| v.as_str())
         .ok_or("vault entry not found")?.to_string();
     dpapi(false, &enc)
@@ -808,7 +867,11 @@ fn b64_decode(s: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 #[tauri::command]
-fn backup_archive() -> Result<String, String> {
+async fn backup_archive() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(backup_archive_impl)
+        .await.map_err(|e| e.to_string())?
+}
+fn backup_archive_impl() -> Result<String, String> {
     let base = base_dir();
     let staging = std::env::temp_dir().join("ssxf-backup-staging");
     let zip = std::env::temp_dir().join("ssxf-backup.zip");
@@ -823,14 +886,18 @@ fn backup_archive() -> Result<String, String> {
         st = staging.to_string_lossy(), base = base.to_string_lossy(), zip = zip.to_string_lossy());
     let mut cmd = Command::new("powershell");
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
-    run_out(cmd, None)?;
+    run_out_t(cmd, None, 600)?;
     let bytes = fs::read(&zip).map_err(|e| e.to_string())?;
     let _ = fs::remove_file(&zip);
     if bytes.len() > 200 * 1024 * 1024 { return Err("backup too large (>200MB), clear caches first".to_string()); }
     Ok(b64_encode(&bytes))
 }
 #[tauri::command]
-fn restore_archive(b64: String) -> Result<(), String> {
+async fn restore_archive(b64: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || restore_archive_impl(b64))
+        .await.map_err(|e| e.to_string())?
+}
+fn restore_archive_impl(b64: String) -> Result<(), String> {
     let bytes = b64_decode(&b64)?;
     let base = base_dir();
     let zip = std::env::temp_dir().join("ssxf-restore.zip");
@@ -846,7 +913,7 @@ fn restore_archive(b64: String) -> Result<(), String> {
         st = staging.to_string_lossy(), base = base.to_string_lossy(), zip = zip.to_string_lossy());
     let mut cmd = Command::new("powershell");
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
-    run_out(cmd, None)?;
+    run_out_t(cmd, None, 600)?;
     Ok(())
 }
 
