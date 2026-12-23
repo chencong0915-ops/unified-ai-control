@@ -26,7 +26,8 @@ const versions = {
   "package.json": pkg.version,
   "tauri.conf.json": tauri.version,
   "Cargo.toml": (cargoToml.match(/^version\s*=\s*"([^"]+)"/m) || [])[1],
-  "Cargo.lock root": (cargoLock.match(/name = "unified-ai-control"\nversion = "([^"]+)"/) || [])[1],
+  // \r?\n: Windows checkout (autocrlf) gives Cargo.lock CRLF endings (build #11).
+  "Cargo.lock root": (cargoLock.match(/name = "unified-ai-control"\r?\nversion = "([^"]+)"/) || [])[1],
   "index.html APP_VERSION": (indexHtml.match(/APP_VERSION\s*=\s*"([^"]+)"/) || [])[1],
 };
 const uniq = [...new Set(Object.values(versions))];

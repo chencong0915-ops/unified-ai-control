@@ -253,4 +253,6 @@ console.log("ALL TESTS PASS", n);
 // Release gate (version drift / ASCII installer / update+migration safeguards).
 // CI already runs this file, so the gate blocks bad builds with no workflow change.
 import { execFileSync } from "node:child_process";
-execFileSync(process.execPath, [new URL("./release-gate.mjs", import.meta.url).pathname], { stdio: "inherit" });
+import { fileURLToPath } from "node:url";
+// fileURLToPath, not .pathname: pathname yields "/D:/..." on Windows.
+execFileSync(process.execPath, [fileURLToPath(new URL("./release-gate.mjs", import.meta.url))], { stdio: "inherit" });
