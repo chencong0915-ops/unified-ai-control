@@ -505,7 +505,12 @@ document.addEventListener("keydown", e => {
 });
 $("brandLogo").onclick = () => openModal(`<div style="text-align:center"><img src="${document.querySelector(".logo").src}" style="width:96px;height:96px;border-radius:50%">
   <h2 style="margin:10px 0 4px">山水相逢调度台</h2><p>各个AI统一调度</p>
-  <p class="hint">版本 v${APP_VERSION} · 主号唯一大脑,副号只做生成产出<br>三副号(胡政翰/胡怡君/高政翰)优先生视频轮流派单,生图/写文谁空谁接,生成默认用词元不用免费额度。<br>额度全自动抓取 · 点更新自动升级 · 登录只在各平台官方页面手动完成,程序不存密码、不搬运登录态。</p>
+  <p class="hint">版本 v${APP_VERSION} · 主号唯一大脑,副号只做生成产出<br>三副号(胡政翰/胡怡君/高政翰)优先生视频轮流派单,生图/写文谁空谁接,生成默认用词元不用免费额度。<br>额度全自动抓取 · 点更新自动升级</p>
+  <div style="text-align:left;background:#fff5f5;border:1px solid #fed7d7;border-radius:10px;padding:10px 12px;font-size:12px;line-height:1.7;color:#742a2a">
+  <b>安全红线(写死,不做成选项)</b><br>
+  不导入导出 cookie、不中继同步登录态、不自动群发/自动批准、不绑代理、不注入抓额度、不存密码。<br>
+  profiles\ 文件夹含登录态,不上云不外传不打包备份。<br>
+  任一号出现验证码激增或警告,停用该号回官方页面观察。</div>
   <div class="foot"><button class="primary" onclick="document.getElementById('modal').classList.remove('open')">关闭</button></div></div>`);
 function applyRails(){
   const ui = state.ui || (state.ui = { leftCollapsed: false, rightCollapsed: false });
