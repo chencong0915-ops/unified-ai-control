@@ -14,8 +14,10 @@ jobs:
         with:
           node-version: 20
           cache: npm
-      - name: Logic tests
+      - name: Logic tests + release gate
         run: node tests/logic.test.mjs
+      - name: Release gate (explicit)
+        run: node tests/release-gate.mjs
       - name: Install frontend tooling
         run: npm ci
       - name: Install Rust stable
@@ -59,11 +61,30 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $ver = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-          $exe = Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" | Select-Object -First 1
+          $built = Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" | Select-Object -First 1
+          # GitHub strips non-ASCII from asset names; rename to pure ASCII first
+          # so latest.json URL can never 404 (0.4.0 update incident).
+          $asciiName = "ShanshuiDispatch_${ver}_x64-setup.exe"
+          $exePath = Join-Path $built.DirectoryName $asciiName
+          if ($built.Name -ne $asciiName) { Move-Item $built.FullName $exePath -Force }
+          $exe = Get-Item $exePath
           $sha = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
-          $url = "https://github.com/${{ github.repository }}/releases/download/v$ver/$([Uri]::EscapeDataString($exe.Name))"
+          $url = "https://github.com/${{ github.repository }}/releases/download/v$ver/$asciiName"
           @{ version = $ver; url = $url; sha256 = $sha; notes = "山水相逢调度台 v$ver" } |
             ConvertTo-Json | Set-Content latest.json -Encoding utf8
           gh release view "v$ver" *> $null
           if ($LASTEXITCODE -ne 0) { gh release create "v$ver" --title "v$ver" --notes "山水相逢调度台 v$ver" }
           gh release upload "v$ver" $exe.FullName latest.json --clobber
+
+      - name: Verify published update feed
+        shell: pwsh
+        run: |
+          $ver = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          Start-Sleep -Seconds 5
+          $man = Invoke-RestMethod "https://github.com/${{ github.repository }}/releases/latest/download/latest.json" -Headers @{"User-Agent"="ShanshuiDispatch"}
+          if ($man.version -ne $ver) { throw "latest.json version $($man.version) != $ver" }
+          if ($man.url -notmatch '^[\x20-\x7e]+$') { throw "latest.json url not pure ASCII: $($man.url)" }
+          Invoke-WebRequest $man.url -OutFile "$env:RUNNER_TEMP\verify-setup.exe" -Headers @{"User-Agent"="ShanshuiDispatch"}
+          $h = (Get-FileHash "$env:RUNNER_TEMP\verify-setup.exe" -Algorithm SHA256).Hash.ToLower()
+          if ($h -ne $man.sha256) { throw "published asset sha256 mismatch" }
+          Write-Host "update feed verified: v$ver $($man.url)"
