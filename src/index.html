@@ -165,7 +165,7 @@ body.dark .board .col{background:#273449}.wall{display:grid;grid-template-column
 
 <script src="./vendor/tesseract.min.js"></script>
 <script type="module">
-import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, normalizeState, isHttpUrl, clampQuota, localDateStr, parseQuotaText, parseApiQuota, formatQuota, compareVersion, QUOTA_DEFAULTS, quotaLevel, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, attachResults, healthIssues, quotaAlerts, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, encryptBackup, decryptBackup, bytesToB64, b64ToBytes, accountAvatarLabel, isAvatarDataUrl, squareCrop } from "./logic.js";
+import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, normalizeState, isHttpUrl, clampQuota, localDateStr, parseQuotaText, parseApiQuota, formatQuota, compareVersion, QUOTA_DEFAULTS, quotaLevel, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, attachResults, healthIssues, quotaAlerts, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, encryptBackup, decryptBackup, bytesToB64, b64ToBytes, accountAvatarLabel, isAvatarDataUrl, squareCrop, classifyQuotaFailure } from "./logic.js";
 const T = window.__TAURI__?.core;
 const invoke = async (cmd, args) => { if (!T) throw new Error("browser-preview"); return T.invoke(cmd, args); };
 let state = { accounts: defaultAccounts(), tasks: [], platforms: PLATFORMS, ui: { leftCollapsed: false, rightCollapsed: false }, queueDir: "E:\\muse\\agent-queue", current: "muse-main" };
@@ -262,8 +262,16 @@ window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer
   if (a && a.url) invoke("layout_account", { id: a.id, ...centerRect() }).catch(()=>{});
 }, 120); });
 
+let reloginTimer = null;
 async function selectAccount(id, saveIt = true){
   const a = state.accounts.find(x => x.id === id); if (!a) return;
+  if (saveIt && (a.quotaFail || 0) > 0 && a.url) {
+    // User opened this account (likely to re-login): clear the stale fail
+    // count now, then grab once after 25s so login can finish first.
+    a.quotaFail = 0; a.quotaError = ""; a.quotaErrorKind = "";
+    clearTimeout(reloginTimer);
+    reloginTimer = setTimeout(() => { if (!grabbing) grabAll("after-relogin"); }, 25000);
+  }
   state.current = id; if (saveIt) save();
   render();
   const ph = $("placeholder");
@@ -458,7 +466,7 @@ $("hubManage").onclick = openManage;
 $("newTask").onclick = openNewTask;
 $("allTasks").onclick = () => toast("任务都在右栏,最近 8 条;完整记录在 data/state.json");
 // ---- quota auto-grab (zero manual routine) + auto-update ----
-const APP_VERSION = "0.4.5";
+const APP_VERSION = "0.4.6";
 $("verTag").textContent = "v" + APP_VERSION;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let ocrWorker = null;
@@ -478,7 +486,7 @@ function applyQuota(a, q, source){
   state.quotaHistory = state.quotaHistory||[];
   if(prev!=null) state.quotaHistory.push({id:a.id,at:new Date().toISOString(),delta:Math.round((nowV-prev)*100)/100,unit:q.unit});
   a.quotaText = formatQuota(q); a.quotaValue = q.value; a.quotaUnit = q.unit;
-  a.quotaAt = new Date().toISOString(); a.quotaSource = source; a.quotaFail = 0;
+  a.quotaAt = new Date().toISOString(); a.quotaSource = source; a.quotaFail = 0; a.quotaError = ""; a.quotaErrorKind = "";
   if (q.unit === "percent") a.quota = Math.round(q.value);
   if (q.value <= 0) a.status = "quota_empty";
   else if (a.status === "quota_empty") a.status = "available";
@@ -499,7 +507,7 @@ async function grabOne(a){
   if (a.apiKey) {
     const bodies = await invoke("fetch_api_quota", { base: a.apiBase || "https://agent.open-ai.cc", key: a.apiKey });
     const q = parseApiQuota(bodies);
-    if (!q) throw new Error("API返回里没识别到额度");
+    if (!q) { const e = new Error("API没返回额度"); e.kind = "api"; throw e; }
     applyQuota(a, q, "api"); return;
   }
   if (!a.url) return; // no web page (Codex/local): nothing to read
@@ -507,16 +515,19 @@ async function grabOne(a){
   await selectAccount(a.id, false);
   await sleep(600);
   if (quotaUrl !== a.url) { await invoke("navigate_account", { id: a.id, url: quotaUrl }).catch(()=>{}); }
+  let lastText = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     await sleep(attempt ? 2500 : 3500); // page load; retry once if unreadable
     const b64 = await captureCenter();
     const worker = await getOcr();
     const { data } = await worker.recognize("data:image/png;base64," + b64);
-    const q = parseQuotaText(data.text);
+    lastText = data.text || "";
+    const q = parseQuotaText(lastText);
     if (q) { applyQuota(a, q, "ocr"); return; }
     if (attempt === 0) await invoke("navigate_account", { id: a.id, url: quotaUrl }).catch(()=>{});
   }
-  throw new Error("页面上没识别到额度数字(可能未登录或额度不在这一页)");
+  const c = classifyQuotaFailure(lastText);
+  const err = new Error(c.label); err.kind = c.kind; throw err;
 }
 let grabbing = false;
 async function grabAll(reason){
@@ -529,7 +540,7 @@ async function grabAll(reason){
   for (const a of state.accounts) {
     if (!a.url && !a.apiKey) continue;
     try { await grabOne(a); okCount++; }
-    catch(e){ a.quotaFail = (a.quotaFail || 0) + 1; a.quotaError = String(e.message || e).slice(0, 120); failCount++; }
+    catch(e){ a.quotaFail = (a.quotaFail || 0) + 1; a.quotaError = String(e.message || e).slice(0, 120); a.quotaErrorKind = e.kind || "capture"; failCount++; }
     save(); render();
   }
   grabbing = false;
@@ -769,8 +780,9 @@ function checkAlerts(force){
 function openHealth(){
   const h=healthIssues(state.accounts);
   openModal(`<h2>账号健康检查</h2>`+(h.length?h.map(x=>`<div class="mrow"><b style="flex:1">${esc(x.name)}</b><span>${esc(x.issue)}</span></div>`).join(""):'<p class="hint">全部正常</p>')
-   +`<p class="hint">掉登录去对应账号官方页面重新登录即可,程序不存密码。</p><div class="foot"><button class="primary" id="hOk">知道了</button></div>`);
+   +`<p class="hint">只有写明「停在登录页」才是疑似掉登录;「页面没显示额度数字」多半是额度不在首页,不用重登,在账号管理把额度页地址改到能看到积分/额度的页面。刚重登完点「立即重新抓取」。</p><div class="foot"><button id="hGrab">立即重新抓取</button><button class="primary" id="hOk">知道了</button></div>`);
   $("hOk").onclick=closeModal;
+  $("hGrab").onclick=()=>{ state.accounts.forEach(a=>{a.quotaFail=0;a.quotaError="";a.quotaErrorKind="";}); save(); closeModal(); grabAll("manual-recheck"); };
 }
 $("btnBoard").onclick=()=>{
   const b=progressBoard(state.tasks); const names={queued:"排队中",running:"进行中",blocked:"卡住",done:"已完成"};

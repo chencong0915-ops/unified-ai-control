@@ -330,16 +330,38 @@ export function attachResults(task, text){
   return task.results;
 }
 // ---- health + alerts + forecast ----
+// Classify a failed quota grab from the OCR text actually seen on screen.
+// Only explicit login-page wording counts as login trouble; a page that
+// simply shows no quota number (most platform homepages) must never be
+// reported as "dropped login". Near-empty OCR means the screenshot region
+// or rendering was wrong, not the account.
+export function classifyQuotaFailure(ocrText){
+  const t=String(ocrText||"").replace(/\s+/g," ").trim();
+  if(/(请登录|扫码登录|登录后|重新登录|sign in to|log in to|login to continue)/i.test(t))
+    return {kind:"login",label:"页面停在登录页(疑似掉登录)"};
+  if(t.length<20) return {kind:"capture",label:"截图几乎没识别到文字(页面未加载完或截图区域不对)"};
+  return {kind:"no-number",label:"页面没显示额度数字(不等于掉登录,多半是额度不在这一页)"};
+}
+export function quotaFailLabel(a){
+  const kind=a.quotaErrorKind||"no-number"; // old generic errors: never login
+  if(kind==="login") return "页面停在登录页(疑似掉登录)";
+  if(kind==="capture") return "截图/识别异常(页面未加载完或截图区域不对)";
+  if(kind==="api") return "API没返回额度";
+  return "页面没显示额度数字(不等于掉登录)";
+}
+// One merged entry per account: fail count + stale + low/empty together.
 export function healthIssues(accounts, now=Date.now()){
   const out=[];
   for(const a of accounts){
     if(a.id==="muse-main") continue;
-    if(a.status==="offline") out.push({id:a.id,name:a.name,issue:"离线/可能掉登录"});
-    if((a.quotaFail||0)>=2) out.push({id:a.id,name:a.name,issue:"额度连续抓取失败"+a.quotaFail+"次"+(/登录/.test(a.quotaError||"")?"(疑似掉登录)":"")});
+    const parts=[];
+    if(a.status==="offline") parts.push("离线");
+    if((a.quotaFail||0)>=2) parts.push("额度连续抓取失败"+a.quotaFail+"次:"+quotaFailLabel(a));
     const q=quotaLevel(a,now);
-    if(q.level==="empty") out.push({id:a.id,name:a.name,issue:"额度已完"});
-    else if(q.level==="low") out.push({id:a.id,name:a.name,issue:"额度低"});
-    else if(q.stale && a.url) out.push({id:a.id,name:a.name,issue:"额度数据超过2小时未更新"});
+    if(q.level==="empty") parts.push("额度已完");
+    else if(q.level==="low") parts.push("额度低");
+    else if(q.stale && a.url && (a.quotaFail||0)<2) parts.push("额度数据超过2小时未更新");
+    if(parts.length) out.push({id:a.id,name:a.name,issue:parts.join(";")});
   }
   return out;
 }

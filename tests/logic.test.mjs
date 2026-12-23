@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, isHttpUrl, clampQuota, normalizeState, localDateStr, quotaLevel, encryptBackup, decryptBackup, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, parseResultFiles, attachResults, healthIssues, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig } from "../src/logic.js";
+import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, isHttpUrl, clampQuota, normalizeState, localDateStr, quotaLevel, encryptBackup, decryptBackup, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, parseResultFiles, attachResults, healthIssues, classifyQuotaFailure, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig } from "../src/logic.js";
 const acc = defaultAccounts();
 let n = 0; const ok = (name, fn) => { fn(); n++; console.log("PASS", name); };
 ok("video routes to muse sub accounts first", () => {
@@ -248,6 +248,25 @@ ok("square crop clamps to screenshot", () => {
   assert.deepEqual(squareCrop(10, 10, 50, 30, 200, 200), { x: 10, y: 10, side: 30 });
   assert.deepEqual(squareCrop(190, 190, 50, 50, 200, 200), { x: 150, y: 150, side: 50 });
   assert.deepEqual(squareCrop(100, 100, -40, -40, 200, 200), { x: 60, y: 60, side: 40 });
+});
+
+ok("quota failure classification never fakes dropped login",()=>{
+  assert.equal(classifyQuotaFailure("欢迎使用 请扫码登录后继续").kind,"login");
+  assert.equal(classifyQuotaFailure("新建对话 历史记录 设置 模型选择 帮助中心 反馈").kind,"no-number");
+  assert.equal(classifyQuotaFailure("").kind,"capture");
+  assert.equal(classifyQuotaFailure("登录").kind,"capture"); // bare word != login page
+});
+ok("health merges per account, old generic error not login",()=>{
+  const a=defaultAccounts();
+  const hu=a.find(x=>x.id==="muse-hu-zhenghan");
+  hu.quotaFail=3; hu.quotaError="页面上没识别到额度数字(可能未登录或额度不在这一页)"; hu.quotaAt="";
+  const h=healthIssues(a).filter(x=>x.id===hu.id);
+  assert.equal(h.length,1);
+  assert.ok(/页面没显示额度数字/.test(h[0].issue));
+  assert.ok(!/疑似掉登录/.test(h[0].issue));
+  assert.ok(!/超过2小时/.test(h[0].issue));
+  hu.quotaErrorKind="login";
+  assert.ok(/疑似掉登录/.test(healthIssues(a).find(x=>x.id===hu.id).issue));
 });
 console.log("ALL TESTS PASS", n);
 // Release gate (version drift / ASCII installer / update+migration safeguards).
