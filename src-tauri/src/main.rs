@@ -394,7 +394,7 @@ const UPDATE_MANIFEST: &str =
 #[tauri::command]
 fn check_update() -> Result<Option<UpdateInfo>, String> {
     let mut cmd = Command::new("curl");
-    cmd.args(["-sL", "--max-time", "15", UPDATE_MANIFEST]);
+    cmd.args(["-sL", "--fail", "--max-time", "15", "-A", "ShanshuiDispatch", UPDATE_MANIFEST]);
     let body = run_out(cmd, None)?;
     let j: serde_json::Value = serde_json::from_str(&body)
         .map_err(|_| "update manifest unreadable (repo not public yet?)".to_string())?;
@@ -407,6 +407,22 @@ fn check_update() -> Result<Option<UpdateInfo>, String> {
     }))
 }
 
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v); i += 3; continue;
+            }
+        }
+        out.push(b[i]); i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
 #[tauri::command]
 fn install_update(url: String, sha256: String) -> Result<(), String> {
     // Only ever install from this project's own GitHub Release.
@@ -417,9 +433,27 @@ fn install_update(url: String, sha256: String) -> Result<(), String> {
     if want.len() != 64 { return Err("bad sha256".to_string()); }
     let dest = std::env::temp_dir().join("shanshui-dispatch-update.exe");
     let dest_s = dest.to_string_lossy().to_string();
-    let mut cmd = Command::new("curl");
-    cmd.args(["-sL", "--fail", "--max-time", "600", "-o", &dest_s, &url]);
-    run_out(cmd, None)?;
+    // GitHub strips non-ASCII chars from uploaded asset names (the Chinese
+    // product name becomes ""), so latest.json's percent-encoded Chinese
+    // filename 404s while the real asset is e.g. "_0.4.1_x64-setup.exe".
+    // Try the manifest URL first, then the GitHub-sanitized filename.
+    let mut candidates = vec![url.clone()];
+    if let Some((dir, name)) = url.rsplit_once('/') {
+        let decoded = percent_decode(name);
+        let sanitized: String = decoded.chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+            .collect();
+        if !sanitized.is_empty() && sanitized != name {
+            candidates.push(format!("{dir}/{sanitized}"));
+        }
+    }
+    let mut downloaded = false;
+    for cand in &candidates {
+        let mut cmd = Command::new("curl");
+        cmd.args(["-sL", "--fail", "--max-time", "600", "-A", "ShanshuiDispatch", "-o", &dest_s, cand]);
+        if run_out(cmd, None).is_ok() { downloaded = true; break; }
+    }
+    if !downloaded { return Err("update download failed (404/network); download manually from GitHub Releases".to_string()); }
     let mut cmd = Command::new("certutil");
     cmd.args(["-hashfile", &dest_s, "SHA256"]);
     let hashed = run_out(cmd, None)?;
@@ -428,8 +462,15 @@ fn install_update(url: String, sha256: String) -> Result<(), String> {
     if got != want { return Err("sha256 mismatch, update aborted".to_string()); }
     // NSIS silent install over the current install; data/profiles live in
     // the fixed data home (base_dir), untouched by the installer.
-    let mut cmd = Command::new(&dest);
-    cmd.arg("/S");
+    // Silent-install via a detached PowerShell that waits for the installer
+    // then relaunches this app (NSIS /S alone does not restart it). Paths
+    // pass via env vars to avoid quoting issues.
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut cmd = Command::new("powershell");
+    cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command",
+        "Start-Sleep -Milliseconds 800; Start-Process $env:UAC_SETUP -ArgumentList '/S' -Wait; Start-Process $env:UAC_EXE"])
+        .env("UAC_SETUP", &dest_s)
+        .env("UAC_EXE", exe.to_string_lossy().to_string());
     hidden(&mut cmd);
     cmd.spawn().map_err(|e| e.to_string())?;
     std::thread::sleep(std::time::Duration::from_millis(600));
