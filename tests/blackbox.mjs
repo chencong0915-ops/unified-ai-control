@@ -66,6 +66,8 @@ try {
   check("avatars are two-char labels, not all M", await ev(
     `[...document.querySelectorAll("#accounts .avatar")].some(a=>a.textContent.trim().length>=2)`));
 
+  check("expanded rail toggle is fixed-size, right-aligned", await ev(
+    `(()=>{const b=document.getElementById("toggleLeft").getBoundingClientRect(),l=document.getElementById("leftBar").getBoundingClientRect();return b.width===42&&Math.abs(b.right-(l.left+document.getElementById("leftBar").clientWidth-12))<2})()`));
   const w0 = await ev(`document.getElementById("leftBar").offsetWidth`);
   await ev(`document.getElementById("toggleLeft").click()`);
   await sleep(300);
@@ -73,6 +75,19 @@ try {
   check("left rail collapses narrower", w1 < w0, `${w0}->${w1}`);
   check("collapsed rail keeps clickable accounts", await ev(
     `document.querySelectorAll("#leftBar [data-acct]").length >= 3`));
+  check("collapsed hub is platform icon strip, not wide/hidden", await ev(
+    `(()=>{const h=document.querySelector("#leftBar .hub"),ps=[...document.querySelectorAll("#plats .plat")].filter(e=>e.offsetParent!==null);
+      if(!h||h.offsetParent===null||h.offsetWidth>56||ps.length<3)return false;
+      const a=ps[0].getBoundingClientRect(),b=ps[1].getBoundingClientRect();
+      return Math.abs(a.left-b.left)<2&&b.top>a.bottom-2&&
+        getComputedStyle(ps[0].querySelector("span")).display==="none"&&
+        getComputedStyle(document.querySelector("#leftBar .hub h3")).display==="none"})()`),
+    await ev(`document.querySelector("#leftBar .hub")?.offsetWidth`));
+  check("collapsed rail toggle fixed-size and centered", await ev(
+    `(()=>{const b=document.getElementById("toggleLeft").getBoundingClientRect(),l=document.getElementById("leftBar").getBoundingClientRect();
+      return b.width===42&&Math.abs((b.left+b.width/2)-(l.left+document.getElementById("leftBar").clientWidth/2))<2})()`));
+  const sc = await send("Page.captureScreenshot", { format: "png" });
+  fs.writeFileSync(shot.replace(/\.png$/, "-collapsed.png"), Buffer.from(sc.result.data, "base64"));
   await ev(`document.getElementById("toggleRight").click()`);
   await sleep(300);
   check("right rail collapses", await ev(

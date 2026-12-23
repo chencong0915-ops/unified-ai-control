@@ -19,7 +19,7 @@ header h1{font-size:17px}
 .spacer{flex:1}
 .master-dot{color:#38a169;font-size:13px}
 main{flex:1;display:flex;min-height:0}
-aside.left{width:262px;background:#fff;border-right:1px solid #e2e8f0;padding:12px;overflow-y:auto;flex:none}
+aside.left{width:262px;background:#fff;border-right:1px solid #e2e8f0;padding:12px;overflow-y:auto;overflow-x:hidden;flex:none}
 .hub{background:#f0f5ff;border:1px solid #dbe7fd;border-radius:12px;padding:10px;margin-bottom:10px}
 .hub h3{font-size:13px;margin-bottom:8px;display:flex;justify-content:space-between}
 .hub h3 a{color:#718096;font-weight:400;font-size:12px;cursor:pointer}
@@ -59,7 +59,9 @@ section.center{flex:1;position:relative;min-width:0;background:#fff}
 #placeholder{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:#4a5568;padding:32px;text-align:center}
 #placeholder h2{color:#1a202c}
 #placeholder .card{background:#f7fafc;border:1px solid #e2e8f0;border-radius:12px;padding:16px 20px;max-width:560px;text-align:left;font-size:13px;line-height:1.7;white-space:pre-wrap;word-break:break-all}
-aside.left,aside.right{transition:width .18s ease}
+aside.left,aside.right{transition:width .18s ease;scrollbar-gutter:stable}
+aside.left::-webkit-scrollbar,aside.right::-webkit-scrollbar{width:8px}
+aside.left::-webkit-scrollbar-thumb,aside.right::-webkit-scrollbar-thumb{background:#cbd5e0;border-radius:4px}
 aside.left.collapsed{width:68px;padding:10px 7px}
 aside.left.collapsed .acct{border-radius:14px;margin-bottom:4px}
 aside.left.collapsed .acct.sel{background:#dbeafe;border:2px solid #1f6feb;box-shadow:0 2px 10px rgba(31,111,235,.28)}
@@ -72,14 +74,23 @@ aside.left.collapsed .group-h::after{content:attr(data-short);display:inline-blo
 body.dark aside.left.collapsed .acct.sel{background:#273449;border-color:#5b8cff}
 body.dark aside.left.collapsed .group-h::after{background:#374151;color:#cbd5e0}
 body.dark .acct .dot{border-color:#1f2937}
-aside.left.collapsed .hub,aside.left.collapsed .btnrow,aside.left.collapsed .hint,
+aside.left.collapsed .btnrow,aside.left.collapsed .hint,
 aside.left.collapsed .acct .name,aside.left.collapsed .acct .tag,aside.left.collapsed .acct .quota{display:none}
+aside.left.collapsed .hub{padding:7px 3px;margin-bottom:8px;border-radius:14px}
+aside.left.collapsed .hub h3{display:none}
+aside.left.collapsed .plats{flex-direction:column;align-items:center;flex-wrap:nowrap;gap:6px}
+aside.left.collapsed .plat{width:42px}
+aside.left.collapsed .plat .ic{width:34px;height:34px;border-radius:11px}
+aside.left.collapsed .plat span{display:none}
+aside.left.collapsed .plat:not(.has-acct):not(.add){display:none}
 aside.left.collapsed .acct{padding:7px 3px}
 aside.left.collapsed .acct .row{justify-content:center}
 aside.right.collapsed{width:48px;padding:14px 6px}
 aside.right.collapsed .tabs,aside.right.collapsed #tasks,aside.right.collapsed .summary,
 aside.right.collapsed #newTask,aside.right.collapsed .hint,aside.right.collapsed h3 a{display:none}
-.rail-btn{width:100%;padding:6px 0;margin-bottom:10px;font-size:14px}
+.rail-btn{width:42px;height:34px;padding:0;margin:0 0 10px auto;display:flex;align-items:center;justify-content:center;font-size:14px;line-height:1;flex:none}
+#toggleRight{margin:0 auto 10px 0}
+aside.left.collapsed .rail-btn,aside.right.collapsed .rail-btn{margin:0 auto 10px}
 .rail-label{writing-mode:vertical-rl;font-size:12px;color:#718096;letter-spacing:4px;margin:8px auto;display:none;text-align:center}
 aside.right.collapsed .rail-label{display:block}
 aside.right{width:320px;background:#fff;border-left:1px solid #e2e8f0;padding:14px;overflow-y:auto;flex:none}
@@ -196,8 +207,9 @@ async function save(){
 function render(){
   $("plats").innerHTML = state.platforms.map(p => {
     const on = state.accounts.some(a => a.platform === p.id && a.status === "available");
-    return `<div class="plat" data-plat="${esc(p.id)}" title="${esc(p.name)}"><div class="ic" style="background:${esc(p.color)}">${esc(p.short)}<i class="${on?"on":""}"></i></div><span>${esc(p.name)}</span></div>`;
-  }).join("") + `<div class="plat add" id="addPlat"><div class="ic">+</div><span>添加平台</span></div>`;
+    const hasAcct = state.accounts.some(a => a.platform === p.id);
+    return `<div class="plat${hasAcct?" has-acct":""}" data-plat="${esc(p.id)}" title="${esc(p.name)}"><div class="ic" style="background:${esc(p.color)}">${esc(p.short)}<i class="${on?"on":""}"></i></div><span>${esc(p.name)}</span></div>`;
+  }).join("") + `<div class="plat add" id="addPlat" title="添加平台"><div class="ic">+</div><span>添加平台</span></div>`;
   document.querySelectorAll("[data-plat]").forEach(el => el.onclick = () => {
     const a = state.accounts.find(x => x.platform === el.dataset.plat);
     if (a) selectAccount(a.id); else openAddAccount(el.dataset.plat);
@@ -466,7 +478,7 @@ $("hubManage").onclick = openManage;
 $("newTask").onclick = openNewTask;
 $("allTasks").onclick = () => toast("任务都在右栏,最近 8 条;完整记录在 data/state.json");
 // ---- quota auto-grab (zero manual routine) + auto-update ----
-const APP_VERSION = "0.4.8";
+const APP_VERSION = "0.4.9";
 $("verTag").textContent = "v" + APP_VERSION;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let ocrWorker = null;
