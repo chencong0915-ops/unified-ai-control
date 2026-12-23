@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, isHttpUrl, clampQuota, normalizeState, localDateStr, quotaLevel, encryptBackup, decryptBackup } from "../src/logic.js";
+import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, isHttpUrl, clampQuota, normalizeState, localDateStr, quotaLevel, encryptBackup, decryptBackup, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, parseResultFiles, attachResults, healthIssues, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig } from "../src/logic.js";
 const acc = defaultAccounts();
 let n = 0; const ok = (name, fn) => { fn(); n++; console.log("PASS", name); };
 ok("video routes to muse sub accounts first", () => {
@@ -197,4 +197,33 @@ ok("sidebar collapsed state persists in normalizeState", () => {
   await assert.rejects(() => encryptBackup(plain, "short"));
   n++; console.log("PASS encrypted backup roundtrip + wrong password rejected");
 }
+
+// ---- batch2 ----
+ok("low quota demoted in routing",()=>{const a=defaultAccounts();a.find(x=>x.id==="muse-hu-zhenghan").quota=10;
+  assert.equal(routeAccount(a,"生视频").id,"muse-hu-yijun");});
+ok("account reorder persists order",()=>{const a=defaultAccounts();moveAccount(a,"doubao-video-1",1);
+  assert.equal(sortedAccounts(a)[1].id,"doubao-video-1");assert.equal(a.find(x=>x.id==="doubao-video-1").order,1);});
+ok("groups and search",()=>{const a=defaultAccounts();a[1].group="视频组";a[1].tags=["漫剧"];a[1].note="主力";
+  assert.ok(groupAccounts(a)["视频组"]);assert.equal(searchAll(a,[],"漫剧").accounts.length,1);});
+ok("retry goes to other account + version chain",()=>{const a=defaultAccounts();
+  const t={id:"t1",title:"镜1",capability:"生视频",accountId:"muse-hu-zhenghan",version:1};
+  const r=makeRetry(t,a,[]);assert.notEqual(r.accountId,t.accountId);assert.equal(r.version,2);
+  assert.equal(versionChain([t,r],r).length,2);});
+ok("result files parsed and attached",()=>{const t={results:[]};
+  attachResults(t,"成片 E:\\out\\ep1.mp4 和 https://x.cn/a.png");
+  assert.equal(t.results.length,2);assert.equal(parseResultFiles("no file").length,0);});
+ok("health issues + forecast",()=>{const a=defaultAccounts();a[1].quota=5;a[2].quotaFail=3;
+  const h=healthIssues(a);assert.ok(h.some(x=>/额度低/.test(x.issue)));assert.ok(h.some(x=>/抓取失败/.test(x.issue)));
+  assert.equal(forecastShots({quotaValue:700,quotaUnit:"points"}),10);assert.equal(forecastShots({quota:50}),10);});
+ok("daily report + board",()=>{const today=localDateStr(new Date());
+  const tasks=[{createdAt:new Date().toISOString(),status:"done",capability:"生视频",accountName:"胡政翰"},
+    {createdAt:new Date().toISOString(),status:"blocked",capability:"生图",accountName:"胡怡君"}];
+  const r=dailyReport(tasks,[{at:new Date().toISOString(),delta:-30}],today);
+  assert.equal(r.total,2);assert.equal(r.quotaConsumed,30);assert.equal(progressBoard(tasks).blocked.length,1);});
+ok("batch plan spreads three subs",()=>{const plan=batchPlan(defaultAccounts(),"生视频",6,[]);
+  assert.equal(plan.length,6);assert.equal(new Set(plan.map(x=>x.id)).size,3);});
+ok("relay prompt + op log + config roundtrip",()=>{assert.ok(buildRelayPrompt("选题","胡政翰","").includes("接力讨论"));
+  const st=normalizeState("{}");logOp(st,"派单 镜1");assert.equal(st.opLog.length,1);
+  st.accounts[0].apiKey="secret";const cfg=exportConfig(st);assert.ok(!cfg.includes("secret"));
+  assert.equal(importConfig(cfg).accounts.length,st.accounts.length);});
 console.log("ALL TESTS PASS", n);

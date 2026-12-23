@@ -50,7 +50,7 @@ export function routeAccount(accounts, capability, tasks = []) {
     const pi = pref.indexOf(a.platform);
     // busy last; then fewest running tasks (round-robin across sub accounts);
     // then platform preference; then higher remaining quota.
-    return (a.status === "busy" ? 10000 : 0) + running(a.id) * 100 +
+    return (a.status === "busy" ? 10000 : 0) + (quotaLevel(a).level === "low" ? 500 : 0) + running(a.id) * 100 +
       (pi < 0 ? 50 : pi * 10) - (a.quota ?? 100) / 100;
   };
   return [...pool].sort((x, y) => score(x) - score(y))[0];
@@ -138,10 +138,19 @@ export function normalizeState(raw, fallback) {
   const tasks = Array.isArray(s.tasks) ? s.tasks.filter(t => t && t.id && t.title) : [];
   const current = accounts.some(a => a.id === s.current) ? s.current
     : (accounts.find(a => a.id === "muse-main") || accounts[0]).id;
+  accounts.forEach((a,i)=>{ if(a.order==null)a.order=i; if(a.group===undefined)a.group=a.capability||"其他";
+    if(a.note===undefined)a.note=""; if(!Array.isArray(a.tags))a.tags=[]; });
   return {
     accounts, platforms, tasks, current,
-    ui: { leftCollapsed: !!(s.ui && s.ui.leftCollapsed), rightCollapsed: !!(s.ui && s.ui.rightCollapsed) },
+    ui: { leftCollapsed: !!(s.ui && s.ui.leftCollapsed), rightCollapsed: !!(s.ui && s.ui.rightCollapsed), dark: !!(s.ui && s.ui.dark) },
     queueDir: typeof s.queueDir === "string" && s.queueDir ? s.queueDir : base.queueDir,
+    quotaHistory: Array.isArray(s.quotaHistory)?s.quotaHistory.slice(-500):[],
+    relays: Array.isArray(s.relays)?s.relays:[],
+    templates: Array.isArray(s.templates)&&s.templates.length?s.templates:defaultTemplates(),
+    prompts: Array.isArray(s.prompts)&&s.prompts.length?s.prompts:defaultPrompts(),
+    assets: Array.isArray(s.assets)?s.assets:[],
+    opLog: Array.isArray(s.opLog)?s.opLog.slice(-300):[],
+    alertAck: typeof s.alertAck==="string"?s.alertAck:"",
   };
 }
 
@@ -265,3 +274,137 @@ export async function decryptBackup(text, password) {
   return new Uint8Array(pt);
 }
 export { b64enc as bytesToB64, b64dec as b64ToBytes };
+
+// ---- batch2: ordering / groups / search ----
+export function sortedAccounts(accounts){
+  return accounts.map((a,i)=>[a,i]).sort((x,y)=>((x[0].order??x[1])-(y[0].order??y[1]))||(x[1]-y[1])).map(x=>x[0]);
+}
+export function moveAccount(accounts, id, toIndex){
+  const list = sortedAccounts(accounts);
+  const from = list.findIndex(a=>a.id===id); if(from<0) return accounts;
+  const [it]=list.splice(from,1);
+  list.splice(Math.max(0,Math.min(list.length,toIndex)),0,it);
+  list.forEach((a,i)=>a.order=i);
+  return list;
+}
+export function groupAccounts(accounts){
+  const out={};
+  for(const a of sortedAccounts(accounts)){ const g=a.group||a.capability||"其他"; (out[g]=out[g]||[]).push(a); }
+  return out;
+}
+export function searchAll(accounts, tasks, q){
+  q=String(q||"").trim().toLowerCase(); if(!q) return {accounts, tasks};
+  const hit=x=>JSON.stringify(x).toLowerCase().includes(q);
+  return { accounts: accounts.filter(hit), tasks: tasks.filter(hit) };
+}
+// ---- retry + version chain ----
+export function makeRetry(task, accounts, tasks=[]){
+  const others = accounts.map(a=> a.id===task.accountId ? {...a,status:"offline"} : a);
+  const acct = routeAccount(others, task.capability, tasks) || routeAccount(accounts, task.capability, tasks);
+  if(!acct) return null;
+  const version=(task.version||1)+1;
+  return { id: slugId("task"), title: task.title, capability: task.capability,
+    accountId: acct.id, accountName: acct.name, status: acct.platform==="codex"?"queued":"running",
+    createdAt: new Date().toISOString(), version, parentId: task.id,
+    handoff: buildHandoff({task: task.title+"\n(第"+version+"版重派,上一版卡住/不合格,按原任务重做)", capability: task.capability, accountName: acct.name}),
+    result:"", results:[] };
+}
+export function versionChain(tasks, task){
+  const byId=new Map(tasks.map(t=>[t.id,t])); let root=task;
+  while(root.parentId && byId.has(root.parentId)) root=byId.get(root.parentId);
+  const chain=[root]; let cur=root;
+  for(;;){ const next=tasks.find(t=>t.parentId===cur.id); if(!next) break; chain.push(next); cur=next; }
+  return chain;
+}
+// ---- result files ----
+export function parseResultFiles(text){
+  const s=String(text||""); const out=[];
+  const re=/([A-Za-z]:\\[^\s"']+|\/[^\s"']+\.[a-z0-9]{2,5}|https?:\/\/[^\s"']+)/gi; let m;
+  while((m=re.exec(s))) out.push(m[1]);
+  return [...new Set(out)];
+}
+export function attachResults(task, text){
+  task.results = task.results||[];
+  for(const f of parseResultFiles(text))
+    if(!task.results.some(r=>r.path===f)) task.results.push({path:f, at:new Date().toISOString()});
+  return task.results;
+}
+// ---- health + alerts + forecast ----
+export function healthIssues(accounts, now=Date.now()){
+  const out=[];
+  for(const a of accounts){
+    if(a.id==="muse-main") continue;
+    if(a.status==="offline") out.push({id:a.id,name:a.name,issue:"离线/可能掉登录"});
+    if((a.quotaFail||0)>=2) out.push({id:a.id,name:a.name,issue:"额度连续抓取失败"+a.quotaFail+"次"+(/登录/.test(a.quotaError||"")?"(疑似掉登录)":"")});
+    const q=quotaLevel(a,now);
+    if(q.level==="empty") out.push({id:a.id,name:a.name,issue:"额度已完"});
+    else if(q.level==="low") out.push({id:a.id,name:a.name,issue:"额度低"});
+    else if(q.stale && a.url) out.push({id:a.id,name:a.name,issue:"额度数据超过2小时未更新"});
+  }
+  return out;
+}
+export function quotaAlerts(accounts){ return healthIssues(accounts).filter(x=>/额度/.test(x.issue)); }
+// per-shot cost estimate: points accounts use costPerShot, percent accounts
+// assume 1 shot ~= 5% unless history says otherwise (labelled estimate in UI)
+export function forecastShots(a, costPerShot=70){
+  if(a.quotaValue!=null && a.quotaUnit==="points") return Math.floor(a.quotaValue/Math.max(1,costPerShot));
+  if(a.quota!=null) return Math.floor(a.quota/5);
+  return null;
+}
+// ---- daily summary + progress board ----
+export function dailyReport(tasks, quotaHistory, dateStr){
+  const day=(tasks||[]).filter(t=>{const d=new Date(t.createdAt||"");return !isNaN(d)&&localDateStr(d)===dateStr;});
+  const byCap={}, byAcct={};
+  for(const t of day){ byCap[t.capability]=(byCap[t.capability]||0)+1; byAcct[t.accountName]=(byAcct[t.accountName]||0)+1; }
+  let consumed=0; const hist=(quotaHistory||[]).filter(h=>h.at&&localDateStr(new Date(h.at))===dateStr);
+  for(const h of hist) if(h.delta<0) consumed+=-h.delta;
+  return { date:dateStr, total:day.length, done:day.filter(t=>t.status==="done").length,
+    running:day.filter(t=>["running","queued"].includes(t.status)).length,
+    blocked:day.filter(t=>t.status==="blocked").length, byCap, byAcct, quotaConsumed:Math.round(consumed*100)/100 };
+}
+export function progressBoard(tasks){
+  const cols={queued:[],running:[],blocked:[],done:[]};
+  for(const t of tasks||[]) if(cols[t.status]) cols[t.status].push(t);
+  return cols;
+}
+// ---- templates / prompts / batch ----
+export function defaultTemplates(){ return [
+  {id:"tpl-manju",name:"漫剧单镜",capability:"生视频",title:"漫剧镜{n}生成",body:"按剧本生成5秒竖屏镜,锁角色资产,台词动作写死,尾帧清晰。",acceptance:"5秒竖屏,脸不漂,回主号验收"},
+  {id:"tpl-ad",name:"广告短片",capability:"生视频",title:"广告镜{n}",body:"产品主体突出一眼认出,卖点前3秒出现,落版留白后期叠字。",acceptance:"主体完整不裁切,回主号验收"},
+  {id:"tpl-img",name:"关键帧生图",capability:"生图",title:"关键帧{n}",body:"按资产库角色/场景图生成关键帧,构图焦点明确。",acceptance:"像不像由connor判,回主号验收"},
+];}
+export function defaultPrompts(){ return [
+  {id:"pr-1",name:"视频镜头十项",text:"画面内容/动作链(起始→目标→反应→末态)/构图焦点/灯光色彩/相机/连续性/时长尾帧/声音/负面项/参考图职责,逐项写可见事实。"},
+  {id:"pr-2",name:"真人锁脸",text:"身份靠参考图锁,不写详细面部;动作空间光线台词写具体;真照最小编辑。"},
+];}
+export function batchPlan(accounts, capability, count, tasks=[]){
+  // simulate round-robin with low-quota demotion by feeding virtual tasks
+  const virtual=[...tasks]; const plan=[];
+  for(let i=0;i<count;i++){
+    const a=routeAccount(accounts, capability, virtual);
+    if(!a) break;
+    plan.push(a); virtual.push({accountId:a.id,status:"running"});
+  }
+  return plan;
+}
+// ---- relay (semi-auto group discussion) ----
+export function buildRelayPrompt(topic, accountName, previous){
+  return ["【接力讨论 · 主号汇总】","话题: "+topic,"你是 "+accountName+",只给你的判断与依据,不改方向。",
+    previous?("上一位观点:\n"+previous):"你是第一位,先给方案。","回包格式: 共识/分歧/建议/风险。"].join("\n");
+}
+// ---- op log / config ----
+export function logOp(state, action){
+  state.opLog=state.opLog||[];
+  state.opLog.push({at:new Date().toISOString(), action:String(action).slice(0,200)});
+  if(state.opLog.length>300) state.opLog=state.opLog.slice(-300);
+}
+export function exportConfig(state){
+  const {accounts,platforms,tasks,ui,queueDir,templates,prompts,assets,current}=state;
+  return JSON.stringify({magic:"SSXF-CONFIG-1",exportedAt:new Date().toISOString(),
+    accounts:(accounts||[]).map(a=>({...a,apiKey:""})),platforms,tasks,ui,queueDir,templates,prompts,assets,current},null,2);
+}
+export function importConfig(text, fallback){
+  const j=JSON.parse(text);
+  if(j.magic!=="SSXF-CONFIG-1") throw new Error("不是调度台配置文件");
+  return normalizeState(j, fallback);
+}
