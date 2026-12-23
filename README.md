@@ -20,7 +20,7 @@
 任一号出现验证码激增或警告,停用该号回官方页面观察。
 
 ## 数据在哪
-data\state.json 账号池、任务记录与界面状态;profiles\ 各号隔离目录。都在 exe 同目录。
+data\state.json 账号池、任务记录与界面状态;profiles\ 各号隔离目录(含登录态)。固定数据目录:E:\muse\shanshui-dispatch(无 E 盘时 %LOCALAPPDATA%\ShanshuiDispatch),与安装目录无关,更新/换目录安装不丢登录;旧版数据首次启动自动迁移。
 
 ## 已知未验证(真机跑了才算数)
 Windows 构建、多账号切号不串、Google 登录是否被内嵌窗口拦、额度截图识别真机坐标、各平台额度页数字位置、静默覆盖安装后登录态保留。

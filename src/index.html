@@ -433,7 +433,7 @@ $("hubManage").onclick = openManage;
 $("newTask").onclick = openNewTask;
 $("allTasks").onclick = () => toast("任务都在右栏,最近 8 条;完整记录在 data/state.json");
 // ---- quota auto-grab (zero manual routine) + auto-update ----
-const APP_VERSION = "0.4.0";
+const APP_VERSION = "0.4.1";
 $("verTag").textContent = "v" + APP_VERSION;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let ocrWorker = null;
@@ -570,8 +570,9 @@ $("toggleRight").onclick = () => { state.ui.rightCollapsed = !state.ui.rightColl
 const _render0 = render;
 
 async function openSettings(){
-  let labels = [];
+  let labels = [], home = "";
   try { labels = await invoke("vault_list"); } catch(e){}
+  try { home = await invoke("data_home"); } catch(e){}
   openModal(`<h2>设置 · 安全形态</h2>
   <div style="background:#f7fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.8">
   <b>① 本地加密保险箱</b>:密码用 Windows DPAPI 加密只存本机,界面不明文显示,点复制才解密到剪贴板。<br>
@@ -579,6 +580,7 @@ async function openSettings(){
   <b>③ 中继同步</b>:不做明文/自动中继,搬运就用上面的加密备份包。<br>
   <b>④ 额度抓取</b>:截图OCR+API全自动,不注入脚本读cookie,效果等同且不触发风控。<br>
   不做:自动群发/自动批准、绑代理。任一号验证码激增或警告,停用该号回官方页面观察。</div>
+  <p class="hint">数据目录(账号/登录态固定存这里,更新不丢):${esc(home||"桌面程序里可见")}</p>
   <label>保险箱条目</label>
   <div id="vaultList">${labels.length ? labels.map(l=>`<div class="mrow"><b style="flex:1">${esc(l)}</b><span>••••••</span><button data-vcopy="${esc(l)}">复制</button><button data-vdel="${esc(l)}">删除</button></div>`).join("") : '<p class="hint">暂无条目(桌面程序里可用)</p>'}</div>
   <div style="display:flex;gap:8px"><input id="vLabel" placeholder="名称 如 LibTV" style="flex:1"><input id="vSecret" type="password" placeholder="密码" style="flex:1"><button id="vAdd">存入保险箱</button></div>

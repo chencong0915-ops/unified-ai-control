@@ -25,29 +25,147 @@ fn writable(dir: &PathBuf) -> bool {
     let _ = fs::remove_file(&probe);
     ok
 }
+fn exe_dir() -> PathBuf {
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
+    exe.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."))
+}
+// Fixed data home, independent of the install dir (v0.4.1 fix).
+// Before: data/profiles lived beside the exe, so renaming the product
+// (NSIS installs to %LOCALAPPDATA%\<productName>) or installing to a new
+// folder silently started with empty accounts and lost logins.
+// Now: E:\muse\shanshui-dispatch when E: exists (connor's rule: data on E:,
+// not C:), else %LOCALAPPDATA%\ShanshuiDispatch. UAC_HOME still overrides.
+// Legacy locations are auto-migrated on startup (see migrate_legacy).
 fn base_dir() -> PathBuf {
     if let Ok(h) = std::env::var("UAC_HOME") {
         return PathBuf::from(h);
     }
-    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
-    let dir = exe.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
-    // dev builds live in target/debug|release: walk up to project root
+    let dir = exe_dir();
     let s = dir.to_string_lossy().replace('\\', "/");
     if s.contains("/target/") {
         if let Some(pos) = s.rfind("/src-tauri/target/") {
             return PathBuf::from(&s[..pos]);
         }
     }
-    // Data/profiles follow the install dir (install on E: keeps login state
-    // off C:). Only if that dir is not writable (e.g. Program Files) fall
-    // back to per-user local app data instead of silently losing state.
-    if writable(&dir) {
-        return dir;
+    let e_home = PathBuf::from(r"E:\muse\shanshui-dispatch");
+    if PathBuf::from(r"E:\").exists() && writable(&e_home) {
+        return e_home;
     }
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        return PathBuf::from(local).join("UnifiedAIControl");
+        return PathBuf::from(local).join("ShanshuiDispatch");
     }
     dir
+}
+fn dir_bytes(dir: &PathBuf) -> u64 {
+    let mut total = 0u64;
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.flatten() {
+            if let Ok(m) = e.metadata() {
+                if m.is_dir() { total += dir_bytes(&e.path()); } else { total += m.len(); }
+            }
+        }
+    }
+    total
+}
+fn copy_tree(src: &PathBuf, dst: &PathBuf, overwrite: bool) {
+    let _ = fs::create_dir_all(dst);
+    if let Ok(rd) = fs::read_dir(src) {
+        for e in rd.flatten() {
+            let (from, to) = (e.path(), dst.join(e.file_name()));
+            match e.metadata() {
+                Ok(m) if m.is_dir() => copy_tree(&from, &to, overwrite),
+                Ok(_) => {
+                    if overwrite || !to.exists() { let _ = fs::copy(&from, &to); }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+fn state_accounts(dir: &PathBuf) -> usize {
+    fs::read_to_string(dir.join("data").join("state.json")).ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get("accounts").and_then(|a| a.as_array()).map(|a| a.len()))
+        .unwrap_or(0)
+}
+fn looks_like_home(dir: &PathBuf) -> bool {
+    dir.join("data").join("state.json").exists() || dir.join("profiles").is_dir()
+}
+// One-time migration from every place older builds may have put data:
+// beside the old exe, %LOCALAPPDATA%\<old product name> (NSIS default),
+// the old not-writable fallback, and E:\muse\* siblings. Picks the richest
+// candidate; replaces a fresh/empty canonical home (backing it up first),
+// otherwise only fills in missing account profile dirs. Never deletes the
+// source, so a wrong pick is recoverable by hand.
+fn migrate_legacy() {
+    let home = base_dir();
+    let marker = home.join("data").join(".migrated-v2");
+    if marker.exists() { return; }
+    let mut candidates: Vec<PathBuf> = vec![exe_dir()];
+    for var in ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"] {
+        if let Ok(root) = std::env::var(var) {
+            candidates.push(PathBuf::from(&root).join("UnifiedAIControl"));
+            if let Ok(rd) = fs::read_dir(&root) {
+                for e in rd.flatten() {
+                    if e.path().is_dir() && looks_like_home(&e.path()) { candidates.push(e.path()); }
+                }
+            }
+        }
+    }
+    if let Ok(rd) = fs::read_dir(r"E:\muse") {
+        for e in rd.flatten() {
+            if e.path().is_dir() && looks_like_home(&e.path()) { candidates.push(e.path()); }
+        }
+    }
+    let norm = |p: &PathBuf| p.to_string_lossy().replace('/', "\\").to_lowercase();
+    let home_n = norm(&home);
+    let mut seen = HashSet::new();
+    let best = candidates.into_iter()
+        .filter(|c| norm(c) != home_n && seen.insert(norm(c)) && looks_like_home(c))
+        .max_by_key(|c| (dir_bytes(&c.join("profiles")), state_accounts(c)));
+    let Some(src) = best else { return };
+    let src_profiles = dir_bytes(&src.join("profiles"));
+    if src_profiles == 0 && state_accounts(&src) == 0 { return; }
+    let home_profiles = dir_bytes(&home.join("profiles"));
+    let richer = src_profiles > home_profiles
+        && (state_accounts(&src) >= state_accounts(&home)
+            || !home.join("data").join("state.json").exists());
+    let _ = fs::create_dir_all(home.join("data"));
+    if richer {
+        // Back up whatever the fresh install created, then take the old
+        // data wholesale (state + vault + profiles incl. login cookies).
+        let backup = home.join("backup-pre-migrate");
+        if home.join("profiles").is_dir() {
+            copy_tree(&home.join("profiles"), &backup.join("profiles"), false);
+        }
+        if home.join("data").join("state.json").exists() {
+            let _ = fs::create_dir_all(backup.join("data"));
+            let _ = fs::copy(home.join("data").join("state.json"),
+                             backup.join("data").join("state.json"));
+        }
+        for f in ["state.json", "vault.json"] {
+            let from = src.join("data").join(f);
+            if from.exists() { let _ = fs::copy(&from, home.join("data").join(f)); }
+        }
+        copy_tree(&src.join("profiles"), &home.join("profiles"), true);
+    } else {
+        // Canonical home is the real one: only fill missing pieces.
+        if !home.join("data").join("state.json").exists() {
+            let from = src.join("data").join("state.json");
+            if from.exists() { let _ = fs::copy(&from, home.join("data").join("state.json")); }
+        }
+        if let Ok(rd) = fs::read_dir(src.join("profiles")) {
+            for e in rd.flatten() {
+                let dst = home.join("profiles").join(e.file_name());
+                if e.path().is_dir() && !dst.exists() { copy_tree(&e.path(), &dst, false); }
+            }
+        }
+    }
+    let _ = fs::write(&marker, format!("migrated from {}", src.to_string_lossy()));
+}
+#[tauri::command]
+fn data_home() -> String {
+    base_dir().to_string_lossy().to_string()
 }
 fn data_file() -> PathBuf {
     let d = base_dir().join("data");
@@ -308,8 +426,8 @@ fn install_update(url: String, sha256: String) -> Result<(), String> {
     let got: String = hashed.lines().nth(1).unwrap_or("")
         .chars().filter(|c| c.is_ascii_hexdigit()).collect::<String>().to_lowercase();
     if got != want { return Err("sha256 mismatch, update aborted".to_string()); }
-    // NSIS silent install over the current install; data/profiles beside the
-    // exe are not touched by the installer. Exit so files can be replaced.
+    // NSIS silent install over the current install; data/profiles live in
+    // the fixed data home (base_dir), untouched by the installer.
     let mut cmd = Command::new(&dest);
     cmd.arg("/S");
     hidden(&mut cmd);
@@ -454,10 +572,12 @@ fn restore_archive(b64: String) -> Result<(), String> {
 
 
 fn main() {
+    migrate_legacy();
     tauri::Builder::default()
         .manage(Opened(Mutex::new(HashSet::new())))
         .invoke_handler(tauri::generate_handler![
             load_state,
+            data_home,
             save_state,
             open_account,
             layout_account,
