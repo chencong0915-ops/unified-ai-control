@@ -139,7 +139,7 @@ export function normalizeState(raw, fallback) {
   const current = accounts.some(a => a.id === s.current) ? s.current
     : (accounts.find(a => a.id === "muse-main") || accounts[0]).id;
   accounts.forEach((a,i)=>{ if(a.order==null)a.order=i; if(a.group===undefined)a.group=a.capability||"其他";
-    if(a.note===undefined)a.note=""; if(!Array.isArray(a.tags))a.tags=[]; });
+    if(a.note===undefined)a.note=""; if(!Array.isArray(a.tags))a.tags=[]; if(a.avatar&&!isAvatarDataUrl(a.avatar))delete a.avatar; });
   return {
     accounts, platforms, tasks, current,
     ui: { leftCollapsed: !!(s.ui && s.ui.leftCollapsed), rightCollapsed: !!(s.ui && s.ui.rightCollapsed), dark: !!(s.ui && s.ui.dark) },
@@ -407,4 +407,34 @@ export function importConfig(text, fallback){
   const j=JSON.parse(text);
   if(j.magic!=="SSXF-CONFIG-1") throw new Error("不是调度台配置文件");
   return normalizeState(j, fallback);
+}
+
+// ---- account avatars (collapsed rail distinguishability) ----
+// Avatar label: platform colour is the background, label is the account's
+// own first two characters so same-platform accounts differ at a glance
+// (胡政翰->胡政, 胡怡君->胡怡, 高政翰->高政, Muse主控->主控, ChatGPT->Ch).
+export function accountAvatarLabel(name) {
+  let s = String(name || "").trim();
+  s = s.replace(/^(Muse|ChatGPT|WorkBuddy|Codex|LibTV)\s*/i, m =>
+    /[\u4e00-\u9fff]/.test(s.slice(m.length)) ? "" : m);
+  if (!s) return "?";
+  if (/[\u4e00-\u9fff]/.test(s[0])) return s.slice(0, 2);
+  const letters = s.replace(/[^A-Za-z0-9]/g, "");
+  if (letters) return letters.slice(0, 2).replace(/^./, c => c.toUpperCase());
+  return s.slice(0, 2);
+}
+// Real avatar images are stored locally as small data URLs (96x96 crop).
+// Anything else (remote URL, oversized blob) is rejected so state.json
+// stays small and no external image is ever loaded for an avatar.
+export function isAvatarDataUrl(v) {
+  return typeof v === "string" && v.length <= 200000 &&
+    /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v);
+}
+// Clamp a drag selection to a square inside the screenshot (natural px).
+export function squareCrop(x, y, w, h, imgW, imgH) {
+  let side = Math.max(8, Math.min(Math.abs(w), Math.abs(h), imgW, imgH));
+  let cx = w < 0 ? x + w : x, cy = h < 0 ? y + h : y;
+  cx = Math.max(0, Math.min(cx, imgW - side));
+  cy = Math.max(0, Math.min(cy, imgH - side));
+  return { x: Math.round(cx), y: Math.round(cy), side: Math.round(side) };
 }

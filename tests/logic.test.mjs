@@ -226,4 +226,27 @@ ok("relay prompt + op log + config roundtrip",()=>{assert.ok(buildRelayPrompt("�
   const st=normalizeState("{}");logOp(st,"派单 镜1");assert.equal(st.opLog.length,1);
   st.accounts[0].apiKey="secret";const cfg=exportConfig(st);assert.ok(!cfg.includes("secret"));
   assert.equal(importConfig(cfg).accounts.length,st.accounts.length);});
+import { accountAvatarLabel, isAvatarDataUrl, squareCrop } from "../src/logic.js";
+ok("avatar labels distinguish same-platform accounts", () => {
+  assert.equal(accountAvatarLabel("胡政翰"), "胡政");
+  assert.equal(accountAvatarLabel("胡怡君"), "胡怡");
+  assert.equal(accountAvatarLabel("高政翰"), "高政");
+  assert.equal(accountAvatarLabel("Muse主控"), "主控");
+  assert.equal(accountAvatarLabel("ChatGPT"), "Ch");
+  assert.equal(accountAvatarLabel("豆包"), "豆包");
+  assert.equal(accountAvatarLabel(""), "?");
+});
+ok("avatar data url validation rejects remote/oversized", () => {
+  assert.ok(isAvatarDataUrl("data:image/png;base64,iVBORw0KGgo="));
+  assert.ok(!isAvatarDataUrl("https://example.com/a.png"));
+  assert.ok(!isAvatarDataUrl("data:image/png;base64," + "A".repeat(200001)));
+  assert.ok(!isAvatarDataUrl(null));
+  const s = normalizeState(JSON.stringify({ accounts: [{ id: "x", name: "x", avatar: "https://evil/a.png" }] }), null);
+  assert.equal(s.accounts[0].avatar, undefined);
+});
+ok("square crop clamps to screenshot", () => {
+  assert.deepEqual(squareCrop(10, 10, 50, 30, 200, 200), { x: 10, y: 10, side: 30 });
+  assert.deepEqual(squareCrop(190, 190, 50, 50, 200, 200), { x: 150, y: 150, side: 50 });
+  assert.deepEqual(squareCrop(100, 100, -40, -40, 200, 200), { x: 60, y: 60, side: 40 });
+});
 console.log("ALL TESTS PASS", n);

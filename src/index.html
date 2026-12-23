@@ -39,7 +39,16 @@ button.primary:hover{background:#1a5fd0}
 .acct:hover{background:#f7fafc}
 .acct.sel{background:#eaf1fe;border-color:#bcd3fb}
 .acct .row{display:flex;align-items:center;gap:9px}
-.avatar{width:34px;height:34px;border-radius:10px;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex:none}
+.avatar-wrap{position:relative;flex:none;width:36px;height:36px}
+.avatar{width:36px;height:36px;border-radius:11px;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;overflow:hidden}
+.avatar img{width:100%;height:100%;object-fit:cover;display:block}
+.avatar-wrap .plat-badge{position:absolute;left:-4px;top:-4px;min-width:15px;height:15px;padding:0 3px;border-radius:8px;background:#fff;color:#2b6cb0;border:1.5px solid #cbd5e0;font-size:9px;font-weight:700;display:flex;align-items:center;justify-content:center}
+.acct .dot{position:absolute;right:-3px;bottom:-3px;width:11px;height:11px;border:2px solid #fff;z-index:2}
+#railTip{position:fixed;z-index:120;background:#1a202c;color:#fff;border-radius:9px;padding:8px 11px;font-size:12px;line-height:1.55;pointer-events:none;display:none;box-shadow:0 6px 20px rgba(0,0,0,.25);max-width:240px}
+#railTip b{font-size:13px}
+.crop-box{position:relative;user-select:none;touch-action:none;cursor:crosshair;background:#111;border-radius:10px;overflow:hidden}
+.crop-box img{width:100%;display:block;pointer-events:none}
+.crop-sel{position:absolute;border:2px solid #1f6feb;background:rgba(31,111,235,.18);box-shadow:0 0 0 9999px rgba(0,0,0,.45);pointer-events:none}
 .acct .name{font-size:14px;font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dot{width:9px;height:9px;border-radius:50%;flex:none}
 .tag{display:inline-block;font-size:11px;background:#ebf4ff;color:#2b6cb0;border-radius:6px;padding:1px 7px;margin:5px 0 0 43px}
@@ -51,10 +60,21 @@ section.center{flex:1;position:relative;min-width:0;background:#fff}
 #placeholder h2{color:#1a202c}
 #placeholder .card{background:#f7fafc;border:1px solid #e2e8f0;border-radius:12px;padding:16px 20px;max-width:560px;text-align:left;font-size:13px;line-height:1.7;white-space:pre-wrap;word-break:break-all}
 aside.left,aside.right{transition:width .18s ease}
-aside.left.collapsed{width:56px;padding:12px 6px}
+aside.left.collapsed{width:68px;padding:10px 7px}
+aside.left.collapsed .acct{border-radius:14px;margin-bottom:4px}
+aside.left.collapsed .acct.sel{background:#dbeafe;border:2px solid #1f6feb;box-shadow:0 2px 10px rgba(31,111,235,.28)}
+aside.left.collapsed .acct.sel .avatar{box-shadow:0 0 0 2px #fff,0 0 0 4px #1f6feb}
+aside.left.collapsed .acct:hover{background:#eef4ff}
+aside.left.collapsed .avatar-wrap,aside.left.collapsed .avatar{width:42px;height:42px}
+aside.left.collapsed .avatar{border-radius:13px;font-size:13px}
+aside.left.collapsed .group-h{font-size:0;text-align:center;margin:9px 0 5px;letter-spacing:0}
+aside.left.collapsed .group-h::after{content:attr(data-short);display:inline-block;font-size:10px;color:#718096;background:#edf2f7;border-radius:8px;padding:1px 7px}
+body.dark aside.left.collapsed .acct.sel{background:#273449;border-color:#5b8cff}
+body.dark aside.left.collapsed .group-h::after{background:#374151;color:#cbd5e0}
+body.dark .acct .dot{border-color:#1f2937}
 aside.left.collapsed .hub,aside.left.collapsed .btnrow,aside.left.collapsed .hint,
 aside.left.collapsed .acct .name,aside.left.collapsed .acct .tag,aside.left.collapsed .acct .quota{display:none}
-aside.left.collapsed .acct{padding:6px 2px}
+aside.left.collapsed .acct{padding:7px 3px}
 aside.left.collapsed .acct .row{justify-content:center}
 aside.right.collapsed{width:48px;padding:14px 6px}
 aside.right.collapsed .tabs,aside.right.collapsed #tasks,aside.right.collapsed .summary,
@@ -141,11 +161,11 @@ body.dark .board .col{background:#273449}.wall{display:grid;grid-template-column
 </main>
 
 <div class="modal" id="modal"><div class="sheet" id="sheet"></div></div>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast"></div><div id="railTip"></div><input type="file" id="avatarFile" accept="image/*" style="display:none">
 
 <script src="./vendor/tesseract.min.js"></script>
 <script type="module">
-import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, normalizeState, isHttpUrl, clampQuota, localDateStr, parseQuotaText, parseApiQuota, formatQuota, compareVersion, QUOTA_DEFAULTS, quotaLevel, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, attachResults, healthIssues, quotaAlerts, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, encryptBackup, decryptBackup, bytesToB64, b64ToBytes } from "./logic.js";
+import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, normalizeState, isHttpUrl, clampQuota, localDateStr, parseQuotaText, parseApiQuota, formatQuota, compareVersion, QUOTA_DEFAULTS, quotaLevel, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, attachResults, healthIssues, quotaAlerts, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, encryptBackup, decryptBackup, bytesToB64, b64ToBytes, accountAvatarLabel, isAvatarDataUrl, squareCrop } from "./logic.js";
 const T = window.__TAURI__?.core;
 const invoke = async (cmd, args) => { if (!T) throw new Error("browser-preview"); return T.invoke(cmd, args); };
 let state = { accounts: defaultAccounts(), tasks: [], platforms: PLATFORMS, ui: { leftCollapsed: false, rightCollapsed: false }, queueDir: "E:\\muse\\agent-queue", current: "muse-main" };
@@ -189,10 +209,10 @@ function render(){
   const lowCount = sorted.filter(a=>["low","empty"].includes(quotaLevel(a).level) && a.id!=="muse-main").length;
   const qw=$("quotaWarn"); qw.style.display=lowCount?"inline-block":"none"; qw.textContent=lowCount?("⚠ "+lowCount+" 个号额度低/完"):"";
   $("accounts").innerHTML = sorted.map((a,idx) => { const ql=quotaLevel(a); const barColor={ok:"#38a169",low:"#dd6b20",empty:"#e53e3e",unknown:"#a0aec0"}[ql.level]; return `
-    <div class="acct ${a.id===state.current?"sel":""}" data-acct="${esc(a.id)}" draggable="true" title="拖动调顺序">
-      <div class="row"><div class="avatar" style="background:${esc(plat(a.platform).color)}">${esc(plat(a.platform).short)}</div>
-      <div class="name">${esc(a.name)}${a.id==="muse-main"?" 👑":""}${idx<9?`<span class="kbd">Ctrl+${idx+1}</span>`:""}</div>
+    <div class="acct ${a.id===state.current?"sel":""}" data-acct="${esc(a.id)}" draggable="true" aria-label="${esc(a.name)}" data-tip="${esc(a.name)}|${esc(plat(a.platform).name)} · ${esc(a.capability)} · ${statusName(a.status)}|${a.quotaText?"额度 "+esc(a.quotaText):"额度 "+(a.quota??"-")+"%"}${idx<9?" · Ctrl+"+(idx+1):""}">
+      <div class="row"><div class="avatar-wrap"><div class="avatar" style="background:${esc(plat(a.platform).color)}">${isAvatarDataUrl(a.avatar)?`<img src="${a.avatar}" alt="">`:esc(accountAvatarLabel(a.name))}</div><span class="plat-badge">${esc(plat(a.platform).short)}</span>
       <div class="dot" style="background:${statusColor(a.status)}" title="${statusName(a.status)}"></div></div>
+      <div class="name">${esc(a.name)}${a.id==="muse-main"?" 👑":""}${idx<9?`<span class="kbd">Ctrl+${idx+1}</span>`:""}</div></div>
       <span class="tag">${esc(a.capability)}</span>${(a.tags||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join("")}${a.note?`<div class="quota">${esc(a.note)}</div>`:""}${forecastShots(a)!=null?`<div class="quota">预计还能生成约 ${forecastShots(a)} 镜(估算)</div>`:""}
       <div class="quota"><span title="额度状态">${{ok:"🟢",low:"🟠",empty:"🔴",unknown:"⚪"}[ql.level]}</span><div class="bar"><i style="width:${Math.max(0,Math.min(100,a.quota??0))}%;background:${barColor}"></i></div>
       <span>${a.quotaText ? "额度 "+esc(a.quotaText) : "额度 "+(a.quota??"-")+"%"}${a.quotaAt ? " · "+esc(a.quotaAt.replace("T"," ").slice(5,16)) : ""}${a.quotaSource==="ocr"?" · 自动识别":a.quotaSource==="api"?" · API":""}${a.status==="busy"?" · 忙碌":""}${ql.level==="low"?" · 额度低":ql.level==="empty"?" · 额度完":""}${ql.stale&&a.quotaAt?" · 数据旧":""}</span></div>
@@ -322,8 +342,9 @@ function openAddPlatform(){
   };
 }
 function openManage(){
-  openModal(`<h2>账号管理</h2><p class="hint">额度全自动抓取,不用手动登记。每个号只需一次填对「额度页地址」(默认已按平台填好);数苗API填一次密钥后走接口自动拉,密钥只存本机。</p><br>` +
-    state.accounts.map(a => `<div class="mrow" style="flex-wrap:wrap"><b style="flex:1;min-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(a.name)}">${esc(a.name)}</b>
+  openModal(`<h2>账号管理</h2><p class="hint">头像:点「截取头像」打开该账号页面截图后框选头像区域,或「上传头像」选图;只存本机,不注入脚本、不读cookie。额度全自动抓取,不用手动登记。每个号只需一次填对「额度页地址」(默认已按平台填好);数苗API填一次密钥后走接口自动拉,密钥只存本机。</p><br>` +
+    state.accounts.map(a => `<div class="mrow" style="flex-wrap:wrap"><div class="avatar" style="background:${esc(plat(a.platform).color)};width:32px;height:32px">${isAvatarDataUrl(a.avatar)?`<img src="${a.avatar}" alt="">`:esc(accountAvatarLabel(a.name))}</div><b style="flex:1;min-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(a.name)}">${esc(a.name)}</b>
+      <button data-avup="${esc(a.id)}" title="从电脑选一张图做头像">上传头像</button>${a.url?`<button data-avcap="${esc(a.id)}" title="打开该账号页面截图,框选头像区域">截取头像</button>`:""}${isAvatarDataUrl(a.avatar)?`<button data-avdel="${esc(a.id)}">清除头像</button>`:""}
       <span style="font-size:12px;color:#718096">${a.quotaText ? esc(a.quotaText) : (a.quota??"-")+"%"}${a.quotaAt ? " · "+esc(a.quotaAt.replace("T"," ").slice(5,16)) : ""}</span>
       <select data-st="${esc(a.id)}">${["available","busy","quota_empty","offline"].map(s=>`<option value="${s}" ${a.status===s?"selected":""}>${statusName(s)}</option>`).join("")}</select>
       ${a.id!=="muse-main"?`<button data-del="${esc(a.id)}">删除</button>`:""}
@@ -343,6 +364,10 @@ function openManage(){
     if (wasCurrent) state.current = "muse-main";
     save(); render(); openManage();
   });
+
+  document.querySelectorAll("[data-avup]").forEach(b=>b.onclick=()=>{ window.__avatarTarget=b.dataset.avup; $("avatarFile").click(); });
+  document.querySelectorAll("[data-avdel]").forEach(b=>b.onclick=()=>{ const a=state.accounts.find(x=>x.id===b.dataset.avdel); if(a){delete a.avatar; save(); render(); openManage(); toast("头像已清除,恢复颜色首字");} });
+  document.querySelectorAll("[data-avcap]").forEach(b=>b.onclick=()=>captureAvatar(b.dataset.avcap));
   $("mOk").onclick = () => {
     document.querySelectorAll("[data-st]").forEach(s => state.accounts.find(x=>x.id===s.dataset.st).status = s.value);
     document.querySelectorAll("[data-group]").forEach(s2=>state.accounts.find(x=>x.id===s2.dataset.group).group=s2.value.trim());
@@ -433,7 +458,7 @@ $("hubManage").onclick = openManage;
 $("newTask").onclick = openNewTask;
 $("allTasks").onclick = () => toast("任务都在右栏,最近 8 条;完整记录在 data/state.json");
 // ---- quota auto-grab (zero manual routine) + auto-update ----
-const APP_VERSION = "0.4.1";
+const APP_VERSION = "0.4.2";
 $("verTag").textContent = "v" + APP_VERSION;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let ocrWorker = null;
@@ -633,6 +658,66 @@ async function openSettings(){
 $("btnSettings").onclick = openSettings;
 
 
+
+// ---- account avatars: upload / capture-from-page (no script injection) ----
+function avatarFromImage(img, sx, sy, side){
+  const c=document.createElement("canvas"); c.width=c.height=96;
+  c.getContext("2d").drawImage(img, sx, sy, side, side, 0, 0, 96, 96);
+  return c.toDataURL("image/png");
+}
+function setAvatar(id, dataUrl){
+  const a=state.accounts.find(x=>x.id===id); if(!a) return;
+  if(!isAvatarDataUrl(dataUrl)){ toast("头像图太大或格式不对,换一张试试"); return; }
+  a.avatar=dataUrl; logOp(state,"设置头像 "+a.name); save(); render(); toast(a.name+" 头像已保存到本机");
+}
+$("avatarFile").onchange=e=>{
+  const f=e.target.files[0]; e.target.value=""; const id=window.__avatarTarget; if(!f||!id) return;
+  const img=new Image();
+  img.onload=()=>{ const side=Math.min(img.naturalWidth,img.naturalHeight);
+    setAvatar(id, avatarFromImage(img,(img.naturalWidth-side)/2,(img.naturalHeight-side)/2,side));
+    URL.revokeObjectURL(img.src); if($("modal").classList.contains("open")) openManage(); };
+  img.onerror=()=>toast("这张图读不了,换一张");
+  img.src=URL.createObjectURL(f);
+};
+async function captureAvatar(id){
+  const a=state.accounts.find(x=>x.id===id); if(!a||!a.url) return;
+  if(!T){ toast("截取头像要在桌面程序里用,浏览器预览可先上传头像"); return; }
+  closeModal(); await selectAccount(id);
+  toast("正在打开 "+a.name+" 页面,截图后框选头像区域…");
+  await sleep(1600);
+  let b64; try{ b64=await captureCenter(); }
+  catch(e){ toast("截图失败:"+String(e.message||e).slice(0,60)); return; }
+  openModal(`<h2>框选 ${esc(a.name)} 的头像</h2><p class="hint">在截图上拖动框住头像(自动正方形),松手后点保存。只截当前页面画面,不注入脚本、不读cookie。</p><br>
+    <div class="crop-box" id="cropBox"><img id="cropImg" src="data:image/png;base64,${b64}"><div class="crop-sel" id="cropSel"></div></div>
+    <div class="foot"><button id="cropCancel">取消</button><button class="primary" id="cropOk">保存为头像</button></div>`);
+  const img=$("cropImg"), sel=$("cropSel"), box=$("cropBox");
+  let drag=null, cur=null;
+  const place=(x,y,side)=>{ cur={x,y,side}; sel.style.left=x+"px"; sel.style.top=y+"px"; sel.style.width=side+"px"; sel.style.height=side+"px"; };
+  img.onload=()=>{ const s=Math.min(90,img.clientWidth/4); place(img.clientWidth/2-s/2, 24, s); };
+  if(img.complete&&img.naturalWidth) img.onload();
+  box.onpointerdown=e=>{ const r=box.getBoundingClientRect(); drag={x:e.clientX-r.left,y:e.clientY-r.top}; box.setPointerCapture(e.pointerId); };
+  box.onpointermove=e=>{ if(!drag) return; const r=box.getBoundingClientRect();
+    const c=squareCrop(drag.x,drag.y,e.clientX-r.left-drag.x,e.clientY-r.top-drag.y,box.clientWidth,box.clientHeight);
+    place(c.x,c.y,c.side); };
+  box.onpointerup=()=>{ drag=null; };
+  $("cropCancel").onclick=()=>{ closeModal(); };
+  $("cropOk").onclick=()=>{ if(!cur){ toast("先拖动框选头像区域"); return; }
+    const scale=img.naturalWidth/box.clientWidth;
+    setAvatar(id, avatarFromImage(img, cur.x*scale, cur.y*scale, cur.side*scale));
+    closeModal(); };
+}
+// collapsed-rail hover tooltip (full account name; native title would clip)
+document.addEventListener("mouseover",e=>{
+  const el=e.target.closest&&e.target.closest("[data-acct]"); const tip=$("railTip");
+  if(!el||!$("leftBar").classList.contains("collapsed")){ tip.style.display="none"; return; }
+  const parts=(el.dataset.tip||"").split("|");
+  tip.innerHTML="<b>"+esc(parts[0]||"")+"</b><br>"+esc(parts[1]||"")+(parts[2]?"<br>"+esc(parts[2]):"");
+  const r=el.getBoundingClientRect();
+  tip.style.left=(r.right+10)+"px"; tip.style.top=Math.max(8,r.top-4)+"px"; tip.style.display="block";
+});
+document.addEventListener("mouseleave",()=>{ $("railTip").style.display="none"; },true);
+$("leftBar").addEventListener("scroll",()=>{ $("railTip").style.display="none"; });
+
 // ---- batch2 UI ----
 function applyDark(){ document.body.classList.toggle("dark", !!(state.ui&&state.ui.dark)); $("btnDark").textContent = state.ui&&state.ui.dark ? "亮色" : "暗色"; }
 $("btnDark").onclick=()=>{ state.ui.dark=!state.ui.dark; save(); applyDark(); };
@@ -641,7 +726,7 @@ function groupHeaders(){
   let last="";
   document.querySelectorAll("[data-acct]").forEach(el=>{
     const a=state.accounts.find(x=>x.id===el.dataset.acct); const g=(a&&(a.group||a.capability))||"其他";
-    if(g!==last){ last=g; const h=document.createElement("div"); h.className="group-h"; h.textContent=g; el.parentNode.insertBefore(h,el); }
+    if(g!==last){ last=g; const h=document.createElement("div"); h.className="group-h"; h.textContent=g; h.dataset.short=g.slice(0,1); h.title=g; el.parentNode.insertBefore(h,el); }
   });
   // drag reorder
   let dragId=null;
