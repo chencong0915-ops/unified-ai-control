@@ -6,11 +6,15 @@ export const PLATFORMS = [
   { id: "workbuddy", name: "WorkBuddy", short: "W", color: "#6b46c1", url: "" },
   { id: "codex", name: "Codex", short: "</>", color: "#1a202c", url: "" },
   { id: "antigravity", name: "反重力", short: "反", color: "#805ad5", url: "" },
+  { id: "libtv", name: "LibTV", short: "L", color: "#dd6b20", url: "https://www.liblib.tv/" },
+  { id: "keling", name: "可灵", short: "灵", color: "#276749", url: "https://klingai.com/" },
+  { id: "jimeng", name: "即梦", short: "梦", color: "#b83280", url: "https://jimeng.jianying.com/" },
+  { id: "shumiao-api", name: "数苗API", short: "苗", color: "#2c5282", url: "https://agent.open-ai.cc/usage" },
 ];
 export const CAPABILITIES = ["生视频", "生图", "审查", "代码", "写文", "主控"];
 // Preferred platform order per capability (commander routing).
 export const ROUTE_PREF = {
-  "生视频": ["doubao", "muse"],
+  "生视频": ["libtv", "keling", "jimeng", "doubao", "muse"],
   "生图": ["muse", "chatgpt"],
   "审查": ["chatgpt", "muse"],
   "代码": ["codex", "antigravity"],
@@ -33,7 +37,7 @@ export function routeAccount(accounts, capability) {
   const pref = ROUTE_PREF[capability] || [];
   const pool = accounts.filter(a =>
     a.capability === capability && a.id !== "muse-main" &&
-    a.status !== "offline" && a.status !== "quota_empty" && (a.quota ?? 100) > 0);
+    a.status !== "offline" && a.status !== "quota_empty" && ((a.quota ?? 100) > 0 || (a.quotaValue ?? 0) > 0));
   if (!pool.length) return null;
   const score = a => {
     const pi = pref.indexOf(a.platform);
@@ -100,8 +104,14 @@ export function normalizeState(raw, fallback) {
   if (!s || typeof s !== "object") return { ...base };
   const accounts = Array.isArray(s.accounts) && s.accounts.length && s.accounts.every(a => a && a.id && a.name)
     ? s.accounts : base.accounts;
-  const platforms = Array.isArray(s.platforms) && s.platforms.length && s.platforms.every(p => p && p.id && p.name)
+  let platforms = Array.isArray(s.platforms) && s.platforms.length && s.platforms.every(p => p && p.id && p.name)
     ? s.platforms : base.platforms;
+  for (const p of PLATFORMS) if (!platforms.some(x => x.id === p.id)) platforms = [...platforms, p];
+  for (const a of accounts) {
+    if (a.quotaUrl === undefined) a.quotaUrl = "";
+    if (a.quotaText === undefined) a.quotaText = "";
+    if (a.quotaSource === undefined) a.quotaSource = "";
+  }
   const tasks = Array.isArray(s.tasks) ? s.tasks.filter(t => t && t.id && t.title) : [];
   const current = accounts.some(a => a.id === s.current) ? s.current
     : (accounts.find(a => a.id === "muse-main") || accounts[0]).id;
@@ -109,4 +119,95 @@ export function normalizeState(raw, fallback) {
     accounts, platforms, tasks, current,
     queueDir: typeof s.queueDir === "string" && s.queueDir ? s.queueDir : base.queueDir,
   };
+}
+
+// ---- quota auto-grab: OCR text parsing (pure, tested) ----
+// Platforms with a quota page worth screenshotting by default. quotaUrl is
+// only a starting point the user can override once per account; the grab
+// itself is fully automatic (switch -> screenshot -> OCR -> parse -> back).
+export const QUOTA_DEFAULTS = {
+  muse: "https://muse.ai/",
+  chatgpt: "https://chatgpt.com/",
+  doubao: "https://www.doubao.com/chat/",
+  libtv: "https://www.liblib.tv/",
+  keling: "https://klingai.com/",
+  jimeng: "https://jimeng.jianying.com/",
+  "shumiao-api": "https://agent.open-ai.cc/usage",
+};
+const NUM = "([0-9][0-9,]*(?:\\.[0-9]+)?)";
+// Parse OCR text from a quota page into the most likely remaining balance.
+// Returns { value, unit: "points"|"percent"|"yuan", text } or null.
+// Scoring prefers numbers next to remaining/balance keywords and explicit
+// units, and rejects prices/dates/durations that litter these pages.
+export function parseQuotaText(raw) {
+  const text = String(raw || "").replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/[，]/g, ",").replace(/\s+/g, " ");
+  if (!text.trim()) return null;
+  const cands = [];
+  const push = (value, unit, score, m) => {
+    const v = Number(String(value).replace(/,/g, ""));
+    if (!Number.isFinite(v) || v < 0) return;
+    if (unit === "percent" && v > 100) return;
+    if (v >= 2020 && v <= 2035 && unit === "points") return; // year
+    cands.push({ value: v, unit, score, text: m.trim().slice(0, 40) });
+  };
+  let m;
+  // keyword ... number [unit]
+  const kw = new RegExp("(剩余|可用|余额|积分|额度|点数|灵感值|算力|credits?|balance|remaining|quota)[^0-9%]{0,14}" + NUM + "\\s*(%|积分|点|元)?", "gi");
+  while ((m = kw.exec(text))) {
+    const unit = m[3] === "%" ? "percent" : (m[3] === "元" || /[¥$]/.test(m[0])) ? "yuan" : "points";
+    push(m[2], unit, 100 + (unit === "percent" ? 0 : 5) + (/剩余|可用|余额|remaining|balance/.test(m[0]) ? 30 : 0) + (m[3] && unit !== "percent" ? 10 : 0), m[0]);
+  }
+  // number + explicit points unit
+  const pu = new RegExp(NUM + "\\s*(积分|点数|credits?)", "gi");
+  while ((m = pu.exec(text))) push(m[1], "points", 80, m[0]);
+  // number % near quota words (either side, short window)
+  const pc = new RegExp(NUM + "\\s*%", "g");
+  while ((m = pc.exec(text))) {
+    const around = text.slice(Math.max(0, m.index - 16), m.index + m[0].length + 16);
+    if (/剩余|可用|额度|用量|已用|used|remaining/.test(around)) push(m[1], "percent", 90, around);
+  }
+  // fraction used/total -> remaining percent (only with quota context)
+  const fr = new RegExp(NUM + "\\s*/\\s*" + NUM, "g");
+  while ((m = fr.exec(text))) {
+    const around = text.slice(Math.max(0, m.index - 16), m.index + m[0].length + 8);
+    const used = Number(m[1].replace(/,/g, "")), total = Number(m[2].replace(/,/g, ""));
+    if (total > 0 && used <= total && /已用|用量|额度|积分|used/.test(around))
+      push(Math.round((1 - used / total) * 100), "percent", 70, around);
+  }
+  if (!cands.length) return null;
+  cands.sort((a, b) => b.score - a.score);
+  const { value, unit, text: t } = cands[0];
+  return { value, unit, text: t };
+}
+// Parse shumiao/OpenAI-compatible gateway responses (several shapes tried).
+export function parseApiQuota(bodies) {
+  for (const b of bodies || []) {
+    let j = b;
+    if (typeof b === "string") { try { j = JSON.parse(b); } catch { continue; } }
+    if (!j || typeof j !== "object") continue;
+    const d = j.data && typeof j.data === "object" ? j.data : j;
+    // New-API style: quota in internal units (500000 = $1), show raw quota
+    if (Number.isFinite(d.quota)) return { value: d.quota, unit: "points", text: "API quota " + d.quota };
+    if (Number.isFinite(d.balance)) return { value: d.balance, unit: "yuan", text: "API balance " + d.balance };
+    if (Number.isFinite(d.remaining)) return { value: d.remaining, unit: "points", text: "API remaining " + d.remaining };
+    // OpenAI billing style
+    if (Number.isFinite(d.hard_limit_usd)) return { value: d.hard_limit_usd, unit: "yuan", text: "API limit $" + d.hard_limit_usd };
+    if (Number.isFinite(d.total_usage)) return { value: Math.round(d.total_usage) / 100, unit: "yuan", text: "API used $" + (Math.round(d.total_usage) / 100) };
+  }
+  return null;
+}
+export function formatQuota(q) {
+  if (!q) return "";
+  const v = Number.isInteger(q.value) ? q.value : Math.round(q.value * 100) / 100;
+  return q.unit === "percent" ? v + "%" : q.unit === "yuan" ? "¥" + v : v + "积分";
+}
+// ---- auto-update version compare (pure, tested) ----
+export function compareVersion(a, b) {
+  const pa = String(a || "0").split(".").map(x => parseInt(x, 10) || 0);
+  const pb = String(b || "0").split(".").map(x => parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) < (pb[i] || 0) ? -1 : 1;
+  }
+  return 0;
 }

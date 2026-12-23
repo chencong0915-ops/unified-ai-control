@@ -101,7 +101,7 @@ ok("normalizeState repairs corrupt/old state", () => {
   const fb = { accounts: defaultAccounts(), tasks: [], platforms: PLATFORMS, queueDir: "Q", current: "muse-main" };
   assert.equal(normalizeState("{broken json", fb).accounts.length, 7);
   assert.equal(normalizeState(null, fb).current, "muse-main");
-  assert.equal(normalizeState({ accounts: "x", platforms: 1, tasks: {} }, fb).platforms.length, 6);
+  assert.equal(normalizeState({ accounts: "x", platforms: 1, tasks: {} }, fb).platforms.length, 10);
   const s = normalizeState({ accounts: defaultAccounts(), platforms: PLATFORMS, tasks: [{ id: "t1", title: "x" }, { bad: 1 }], current: "deleted-acct", queueDir: "" }, fb);
   assert.equal(s.current, "muse-main");
   assert.equal(s.tasks.length, 1);
@@ -121,4 +121,42 @@ ok("default data integrity", () => {
   assert.equal(new Set(pids).size, pids.length);
   assert.ok(acc.every(a => pids.includes(a.platform)));
 });
+// ---- quota auto-grab + update (2026-12-23) ----
+import { parseQuotaText, parseApiQuota, formatQuota, compareVersion, QUOTA_DEFAULTS } from "../src/logic.js";
+ok("ocr parse points balance beats percent and prices", () => {
+  const r = parseQuotaText("LibTV 积分余额 剩余积分 856 今日已用144 / 1000 视频额度剩余 72% 会员 569元/年");
+  assert.equal(r.value, 856); assert.equal(r.unit, "points");
+});
+ok("ocr parse percent-only and fraction", () => {
+  assert.deepEqual(parseQuotaText("视频额度剩余 72%").value, 72);
+  assert.equal(parseQuotaText("本月用量 已用 300 / 1000").value, 70);
+  assert.equal(parseQuotaText("剩余积分 1,250").value, 1250);
+  assert.equal(parseQuotaText("可用额度 ¥36.50").unit, "yuan");
+});
+ok("ocr parse rejects login page and years", () => {
+  assert.equal(parseQuotaText("欢迎回来 登录您的账户 2026"), null);
+  assert.equal(parseQuotaText(""), null);
+  assert.equal(parseQuotaText(null), null);
+});
+ok("api quota shapes", () => {
+  assert.equal(parseApiQuota(['{"data":{"quota":123456}}']).value, 123456);
+  assert.equal(parseApiQuota(['{"hard_limit_usd":50}']).value, 50);
+  assert.equal(parseApiQuota(['not json', '{"total_usage":1234}']).value, 12.34);
+  assert.equal(parseApiQuota(['{"error":"unauthorized"}']), null);
+});
+ok("formatQuota + compareVersion", () => {
+  assert.equal(formatQuota({ value: 856, unit: "points" }), "856积分");
+  assert.equal(formatQuota({ value: 72, unit: "percent" }), "72%");
+  assert.equal(compareVersion("0.2.0", "0.1.9"), 1);
+  assert.equal(compareVersion("0.2.0", "0.2.0"), 0);
+  assert.equal(compareVersion("0.1.0", "0.2.0"), -1);
+});
+ok("quota defaults cover video platforms, old state gains new platforms", () => {
+  for (const id of ["libtv", "keling", "jimeng", "shumiao-api", "doubao", "muse"]) assert.ok(QUOTA_DEFAULTS[id].startsWith("https://"));
+  const fb = { accounts: defaultAccounts(), tasks: [], platforms: PLATFORMS, queueDir: "Q", current: "muse-main" };
+  const old = normalizeState({ accounts: defaultAccounts(), platforms: PLATFORMS.slice(0, 6), tasks: [], current: "muse-main", queueDir: "Q" }, fb);
+  assert.ok(old.platforms.some(p => p.id === "libtv"));
+  assert.ok(old.accounts.every(a => a.quotaUrl !== undefined));
+});
+
 console.log("ALL TESTS PASS", n);

@@ -78,7 +78,7 @@ aside.right h3{font-size:15px;margin-bottom:10px;display:flex;justify-content:sp
   <div class="logo">AI</div><h1>统一AI总控台</h1>
   <div class="spacer"></div>
   <span class="master-dot">● 主号总控中</span>
-  <span style="font-size:13px;color:#4a5568">Muse主控 · 管理员</span>
+  <span style="font-size:13px;color:#4a5568">Muse主控 · 管理员</span><span id="verTag" style="font-size:12px;color:#a0aec0"></span><button id="btnQuota">刷新额度</button><button id="btnUpdate">检查更新</button>
 </header>
 <main>
   <aside class="left">
@@ -91,7 +91,7 @@ aside.right h3{font-size:15px;margin-bottom:10px;display:flex;justify-content:sp
       <button id="btnManage">账号管理</button>
     </div>
     <div id="accounts"></div>
-    <p class="hint">额度为手动登记,点账号管理更新。登录在各账号官方页面手动完成,程序不存密码。</p>
+    <p class="hint">额度全自动抓取:打开后自动逐个账号读取(API直拉/页面截图识别),每30分钟刷新一次,不用手动登记。登录在各账号官方页面手动完成,程序不存密码。</p>
   </aside>
   <section class="center" id="center">
     <div id="placeholder"></div>
@@ -112,8 +112,9 @@ aside.right h3{font-size:15px;margin-bottom:10px;display:flex;justify-content:sp
 <div class="modal" id="modal"><div class="sheet" id="sheet"></div></div>
 <div class="toast" id="toast"></div>
 
+<script src="./vendor/tesseract.min.js"></script>
 <script type="module">
-import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, normalizeState, isHttpUrl, clampQuota, localDateStr } from "./logic.js";
+import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, normalizeState, isHttpUrl, clampQuota, localDateStr, parseQuotaText, parseApiQuota, formatQuota, compareVersion, QUOTA_DEFAULTS } from "./logic.js";
 const T = window.__TAURI__?.core;
 const invoke = async (cmd, args) => { if (!T) throw new Error("browser-preview"); return T.invoke(cmd, args); };
 let state = { accounts: defaultAccounts(), tasks: [], platforms: PLATFORMS, queueDir: "E:\\muse\\agent-queue", current: "muse-main" };
@@ -160,7 +161,7 @@ function render(){
       <div class="dot" style="background:${statusColor(a.status)}" title="${statusName(a.status)}"></div></div>
       <span class="tag">${esc(a.capability)}</span>
       <div class="quota"><div class="bar"><i style="width:${Math.max(0,Math.min(100,a.quota??0))}%"></i></div>
-      <span>额度 ${a.quota??"-"}%${a.status==="busy"?" · 忙碌":""}</span></div>
+      <span>${a.quotaText ? "额度 "+esc(a.quotaText) : "额度 "+(a.quota??"-")+"%"}${a.quotaAt ? " · "+esc(a.quotaAt.replace("T"," ").slice(5,16)) : ""}${a.quotaSource==="ocr"?" · 自动识别":a.quotaSource==="api"?" · API":""}${a.status==="busy"?" · 忙碌":""}</span></div>
     </div>`).join("");
   document.querySelectorAll("[data-acct]").forEach(el => el.onclick = () => selectAccount(el.dataset.acct));
 
@@ -254,7 +255,7 @@ function openAddAccount(presetPlat){
     const url = $("fUrl").value.trim();
     if (url && !isHttpUrl(url)) return toast("官方页面地址要以 http:// 或 https:// 开头");
     const a = { id: slugId($("fPlat").value), platform: $("fPlat").value, name, capability: $("fCap").value,
-      status: "available", quota: 100, quotaAt: "", pinned: false, url };
+      status: "available", quota: 100, quotaAt: "", pinned: false, url, quotaUrl: QUOTA_DEFAULTS[$("fPlat").value] || url, quotaText: "", quotaSource: "" };
     state.accounts.push(a); save(); closeModal(); selectAccount(a.id);
     toast("已添加,在官方页面手动登录即可");
   };
@@ -275,12 +276,18 @@ function openAddPlatform(){
   };
 }
 function openManage(){
-  openModal(`<h2>账号管理</h2><p class="hint">改状态和额度(手动登记),保存后路由自动跳过不可用号。主控号永不接单。</p><br>` +
-    state.accounts.map(a => `<div class="mrow"><b style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(a.name)}">${esc(a.name)}</b>
+  openModal(`<h2>账号管理</h2><p class="hint">额度全自动抓取,不用手动登记。每个号只需一次填对「额度页地址」(默认已按平台填好);数苗API填一次密钥后走接口自动拉,密钥只存本机。</p><br>` +
+    state.accounts.map(a => `<div class="mrow" style="flex-wrap:wrap"><b style="flex:1;min-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(a.name)}">${esc(a.name)}</b>
+      <span style="font-size:12px;color:#718096">${a.quotaText ? esc(a.quotaText) : (a.quota??"-")+"%"}${a.quotaAt ? " · "+esc(a.quotaAt.replace("T"," ").slice(5,16)) : ""}</span>
       <select data-st="${esc(a.id)}">${["available","busy","quota_empty","offline"].map(s=>`<option value="${s}" ${a.status===s?"selected":""}>${statusName(s)}</option>`).join("")}</select>
-      额度 <input type="number" min="0" max="100" value="${a.quota??100}" data-q="${esc(a.id)}">%
-      ${a.id!=="muse-main"?`<button data-del="${esc(a.id)}">删除</button>`:""}</div>`).join("") +
-    `<label>Codex 队列目录</label><input id="qDir" value="${esc(state.queueDir)}">
+      ${a.id!=="muse-main"?`<button data-del="${esc(a.id)}">删除</button>`:""}
+      <input data-qurl="${esc(a.id)}" value="${esc(a.quotaUrl || QUOTA_DEFAULTS[a.platform] || a.url || "")}" placeholder="额度页地址(自动抓取打开这一页)" style="flex-basis:100%">
+      ${a.platform==="shumiao-api" ? `<input data-apibase="${esc(a.id)}" value="${esc(a.apiBase || "https://agent.open-ai.cc")}" placeholder="API地址" style="flex-basis:100%">
+      <input data-apikey="${esc(a.id)}" type="password" value="${esc(a.apiKey || "")}" placeholder="API密钥(只存本机,不上传)" style="flex-basis:100%">` : ""}
+      </div>`).join("") +
+    `<details><summary style="font-size:13px;color:#718096;cursor:pointer">识别失败兜底:手动改额度百分比</summary>` +
+    state.accounts.map(a => `<div class="mrow"><b style="flex:1">${esc(a.name)}</b>额度 <input type="number" min="0" max="100" value="${a.quota??100}" data-q="${esc(a.id)}">%</div>`).join("") +
+    `</details><label>Codex 队列目录</label><input id="qDir" value="${esc(state.queueDir)}">
      <div class="foot"><button id="mCancel">取消</button><button class="primary" id="mOk">保存</button></div>`);
   $("mCancel").onclick = closeModal;
   document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => {
@@ -292,10 +299,15 @@ function openManage(){
   });
   $("mOk").onclick = () => {
     document.querySelectorAll("[data-st]").forEach(s => state.accounts.find(x=>x.id===s.dataset.st).status = s.value);
+    document.querySelectorAll("[data-qurl]").forEach(s => { const a=state.accounts.find(x=>x.id===s.dataset.qurl);
+      const v=s.value.trim(); if (v && isHttpUrl(v)) a.quotaUrl = v; });
+    document.querySelectorAll("[data-apibase]").forEach(s => state.accounts.find(x=>x.id===s.dataset.apibase).apiBase = s.value.trim());
+    document.querySelectorAll("[data-apikey]").forEach(s => state.accounts.find(x=>x.id===s.dataset.apikey).apiKey = s.value.trim());
     document.querySelectorAll("[data-q]").forEach(s => { const a=state.accounts.find(x=>x.id===s.dataset.q);
-      a.quota = clampQuota(s.value, a.quota); a.quotaAt = new Date().toISOString(); });
+      const v = clampQuota(s.value, a.quota);
+      if (v !== a.quota) { a.quota = v; a.quotaAt = new Date().toISOString(); a.quotaSource = "manual"; a.quotaText = ""; } });
     state.queueDir = $("qDir").value.trim() || state.queueDir;
-    save(); render(); closeModal(); toast("已保存");
+    save(); render(); closeModal(); toast("已保存,额度将自动抓取");
   };
 }
 function openNewTask(){
@@ -343,6 +355,107 @@ $("btnManage").onclick = openManage;
 $("hubManage").onclick = openManage;
 $("newTask").onclick = openNewTask;
 $("allTasks").onclick = () => toast("任务都在右栏,最近 8 条;完整记录在 data/state.json");
+// ---- quota auto-grab (zero manual routine) + auto-update ----
+const APP_VERSION = "0.2.0";
+$("verTag").textContent = "v" + APP_VERSION;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let ocrWorker = null;
+async function getOcr(){
+  if (ocrWorker) return ocrWorker;
+  if (!window.Tesseract) throw new Error("OCR组件未打包");
+  ocrWorker = await window.Tesseract.createWorker("chi_sim", 1, {
+    workerPath: "./vendor/worker.min.js",
+    corePath: "./vendor/tesseract-core-simd-lstm.wasm.js",
+    langPath: "./vendor/lang", gzip: true, cacheMethod: "none",
+  });
+  return ocrWorker;
+}
+function applyQuota(a, q, source){
+  a.quotaText = formatQuota(q); a.quotaValue = q.value; a.quotaUnit = q.unit;
+  a.quotaAt = new Date().toISOString(); a.quotaSource = source; a.quotaFail = 0;
+  if (q.unit === "percent") a.quota = Math.round(q.value);
+  if (q.value <= 0) a.status = "quota_empty";
+  else if (a.status === "quota_empty") a.status = "available";
+}
+async function captureCenter(){
+  const r = $("center").getBoundingClientRect();
+  let x = Math.round((window.screenX + r.left) * devicePixelRatio);
+  let y = Math.round((window.screenY + r.top) * devicePixelRatio);
+  let scale = devicePixelRatio;
+  try {
+    const win = window.__TAURI__.window.getCurrentWindow();
+    const pos = await win.innerPosition(); scale = await win.scaleFactor();
+    x = Math.round(pos.x + r.left * scale); y = Math.round(pos.y + r.top * scale);
+  } catch(e){}
+  return invoke("capture_region", { x, y, w: Math.round(r.width * scale), h: Math.round(r.height * scale) });
+}
+async function grabOne(a){
+  if (a.apiKey) {
+    const bodies = await invoke("fetch_api_quota", { base: a.apiBase || "https://agent.open-ai.cc", key: a.apiKey });
+    const q = parseApiQuota(bodies);
+    if (!q) throw new Error("API返回里没识别到额度");
+    applyQuota(a, q, "api"); return;
+  }
+  if (!a.url) return; // no web page (Codex/local): nothing to read
+  const quotaUrl = a.quotaUrl || QUOTA_DEFAULTS[a.platform] || a.url;
+  await selectAccount(a.id, false);
+  await sleep(600);
+  if (quotaUrl !== a.url) { await invoke("navigate_account", { id: a.id, url: quotaUrl }).catch(()=>{}); }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await sleep(attempt ? 2500 : 3500); // page load; retry once if unreadable
+    const b64 = await captureCenter();
+    const worker = await getOcr();
+    const { data } = await worker.recognize("data:image/png;base64," + b64);
+    const q = parseQuotaText(data.text);
+    if (q) { applyQuota(a, q, "ocr"); return; }
+    if (attempt === 0) await invoke("navigate_account", { id: a.id, url: quotaUrl }).catch(()=>{});
+  }
+  throw new Error("页面上没识别到额度数字(可能未登录或额度不在这一页)");
+}
+let grabbing = false;
+async function grabAll(reason){
+  if (grabbing || !T) return;
+  if ($("modal").classList.contains("open")) { setTimeout(() => grabAll(reason), 5 * 60 * 1000); return; }
+  grabbing = true;
+  const original = state.current;
+  toast("正在自动抓取各账号额度…");
+  let okCount = 0, failCount = 0;
+  for (const a of state.accounts) {
+    if (!a.url && !a.apiKey) continue;
+    try { await grabOne(a); okCount++; }
+    catch(e){ a.quotaFail = (a.quotaFail || 0) + 1; a.quotaError = String(e.message || e).slice(0, 120); failCount++; }
+    save(); render();
+  }
+  grabbing = false;
+  await selectAccount(original, false);
+  toast("额度抓取完成:成功 " + okCount + " 个" + (failCount ? ",失败 " + failCount + " 个(账号管理里看额度页地址)" : ""));
+}
+$("btnQuota").onclick = () => grabAll("manual-refresh");
+// startup: first grab after login pages settle, then every 30 minutes
+setTimeout(() => grabAll("startup"), 15000);
+setInterval(() => grabAll("interval"), 30 * 60 * 1000);
+
+let pendingUpdate = null;
+async function checkUpdate(manual){
+  try {
+    const info = await invoke("check_update");
+    if (info && compareVersion(info.version, APP_VERSION) > 0) {
+      pendingUpdate = info;
+      $("btnUpdate").textContent = "更新到 v" + info.version;
+      toast("发现新版 v" + info.version + ",点右上角按钮自动更新");
+    } else if (manual) toast("已是最新版 v" + APP_VERSION);
+  } catch(e){ if (manual) toast("检查更新失败:" + String(e.message || e).slice(0, 80)); }
+}
+$("btnUpdate").onclick = async () => {
+  if (!pendingUpdate) return checkUpdate(true);
+  if (!confirm("自动下载并安装 v" + pendingUpdate.version + "?装完自动重启,账号登录态保留。")) return;
+  toast("正在下载更新,装完自动重启…");
+  try { await invoke("install_update", { url: pendingUpdate.url, sha256: pendingUpdate.sha256 }); }
+  catch(e){ toast("更新失败:" + String(e.message || e).slice(0, 100)); }
+};
+setTimeout(() => checkUpdate(false), 8000);
+setInterval(() => checkUpdate(false), 6 * 60 * 60 * 1000);
+
 load();
 </script>
 </body>
