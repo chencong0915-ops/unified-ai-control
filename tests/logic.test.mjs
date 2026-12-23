@@ -126,7 +126,7 @@ ok("default data integrity", () => {
   assert.ok(acc.every(a => pids.includes(a.platform)));
 });
 // ---- quota auto-grab + update (2026-12-23) ----
-import { parseQuotaText, parseApiQuota, formatQuota, compareVersion, QUOTA_DEFAULTS } from "../src/logic.js";
+import { parseQuotaText, parseApiQuota, formatQuota, compareVersion, QUOTA_DEFAULTS, acceptQuota } from "../src/logic.js";
 ok("ocr parse points balance beats percent and prices", () => {
   const r = parseQuotaText("LibTV 积分余额 剩余积分 856 今日已用144 / 1000 视频额度剩余 72% 会员 569元/年");
   assert.equal(r.value, 856); assert.equal(r.unit, "points");
@@ -168,7 +168,8 @@ ok("quotaLevel traffic light + stale", () => {
   const now = Date.parse("2026-12-23T12:00:00Z");
   assert.equal(quotaLevel({ quota: 80, quotaAt: "2026-12-23T11:30:00Z" }, now).level, "ok");
   assert.equal(quotaLevel({ quota: 15, quotaAt: "2026-12-23T11:30:00Z" }, now).level, "low");
-  assert.equal(quotaLevel({ quota: 0, quotaAt: "" }, now).level, "empty");
+  assert.equal(quotaLevel({ quota: 0, quotaAt: "" }, now).level, "unknown"); // unconfirmed zero
+  assert.equal(quotaLevel({ quota: 0, quotaZeroConfirmed: true, quotaAt: "" }, now).level, "empty");
   assert.equal(quotaLevel({ quotaValue: 50, quotaUnit: "points", quotaAt: "2026-12-23T11:00:00Z" }, now).level, "low");
   assert.equal(quotaLevel({ quota: 80, quotaAt: "2026-12-23T08:00:00Z" }, now).stale, true);
 });
@@ -279,6 +280,28 @@ ok("grab summary names successes and failure reasons",()=>{
   assert.ok(t.includes("成功 1 个")&&t.includes("LibTV 剩余 856 积分"));
   assert.ok(t.includes("失败 4 个")&&t.includes("胡政翰(页面没显示额度数字")&&t.includes("等"));
   assert.equal(grabSummaryText([]),"额度抓取完成:成功 0 个");
+});
+ok("fake zero never overwrites: weak keyword/API default 0 rejected, true zero kept",()=>{
+  assert.equal(parseQuotaText("积分商城 0 消息 额度入口"),null);
+  assert.equal(parseQuotaText("已用 0%").value,100); // used-percent converts to remaining
+  assert.equal(parseQuotaText("剩余积分 0").value,0);
+  assert.equal(parseQuotaText("剩余积分 0").explicitZero,true);
+  assert.equal(parseQuotaText("当前积分 0积分").value,0);
+  assert.equal(parseQuotaText("已用 100%").value,0);
+  assert.equal(parseQuotaText("剩余 0 / 1000 积分").value,0);
+  assert.equal(parseApiQuota(['{"data":{"quota":0,"balance":0}}']),null);
+  assert.equal(acceptQuota({value:0,unit:"points"}),null);
+  assert.equal(acceptQuota({value:0,unit:"points",explicitZero:true}).value,0);
+  assert.equal(acceptQuota({value:856,unit:"points"}).value,856);
+});
+ok("legacy fake zero repaired to unknown, confirmed zero stays empty",()=>{
+  const st=normalizeState({accounts:[{id:"x",name:"胡政翰",platform:"muse",capability:"生视频",status:"quota_empty",quota:0,quotaValue:0,quotaText:"0积分",quotaAt:"2026-12-23T14:00:00",url:"https://muse.ai/"}],current:"x"});
+  const a=st.accounts.find(v=>v.id==="x");
+  assert.equal(a.quota,null); assert.equal(a.quotaValue,null); assert.equal(a.status,"available");
+  assert.equal(quotaLevel(a).level,"unknown");
+  const st2=normalizeState({accounts:[{id:"y",name:"LibTV",platform:"libtv",capability:"生视频",status:"quota_empty",quota:0,quotaValue:0,quotaText:"0积分",quotaZeroConfirmed:true,quotaAt:new Date().toISOString(),url:"https://www.liblib.tv/"}],current:"y"});
+  assert.equal(quotaLevel(st2.accounts.find(v=>v.id==="y")).level,"empty");
+  assert.ok(defaultAccounts().every(v=>v.quota===null));
 });
 console.log("ALL TESTS PASS", n);
 // Release gate (version drift / ASCII installer / update+migration safeguards).

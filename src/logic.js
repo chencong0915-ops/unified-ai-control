@@ -22,14 +22,14 @@ export const ROUTE_PREF = {
 };
 export function defaultAccounts() {
   return [
-    { id: "muse-main", platform: "muse", name: "Muse主控", capability: "主控", status: "available", quota: 100, quotaAt: "", pinned: true, url: "https://muse.ai/" },
-    { id: "muse-hu-zhenghan", platform: "muse", name: "胡政翰", capability: "生视频", status: "available", quota: 100, quotaAt: "", pinned: false, url: "https://muse.ai/" },
-    { id: "muse-hu-yijun", platform: "muse", name: "胡怡君", capability: "生视频", status: "available", quota: 100, quotaAt: "", pinned: false, url: "https://muse.ai/" },
-    { id: "muse-gao-zhenghan", platform: "muse", name: "高政翰", capability: "生视频", status: "available", quota: 100, quotaAt: "", pinned: false, url: "https://muse.ai/" },
-    { id: "chatgpt-review-1", platform: "chatgpt", name: "ChatGPT", capability: "审查", status: "available", quota: 86, quotaAt: "", pinned: false, url: "https://chatgpt.com/" },
-    { id: "doubao-video-1", platform: "doubao", name: "豆包", capability: "生视频", status: "busy", quota: 30, quotaAt: "", pinned: false, url: "https://www.doubao.com/chat/" },
-    { id: "workbuddy-1", platform: "workbuddy", name: "WorkBuddy", capability: "写文", status: "available", quota: 64, quotaAt: "", pinned: false, url: "" },
-    { id: "codex-local", platform: "codex", name: "Codex", capability: "代码", status: "available", quota: 41, quotaAt: "", pinned: false, url: "" },
+    { id: "muse-main", platform: "muse", name: "Muse主控", capability: "主控", status: "available", quota: null, quotaAt: "", pinned: true, url: "https://muse.ai/" },
+    { id: "muse-hu-zhenghan", platform: "muse", name: "胡政翰", capability: "生视频", status: "available", quota: null, quotaAt: "", pinned: false, url: "https://muse.ai/" },
+    { id: "muse-hu-yijun", platform: "muse", name: "胡怡君", capability: "生视频", status: "available", quota: null, quotaAt: "", pinned: false, url: "https://muse.ai/" },
+    { id: "muse-gao-zhenghan", platform: "muse", name: "高政翰", capability: "生视频", status: "available", quota: null, quotaAt: "", pinned: false, url: "https://muse.ai/" },
+    { id: "chatgpt-review-1", platform: "chatgpt", name: "ChatGPT", capability: "审查", status: "available", quota: null, quotaAt: "", pinned: false, url: "https://chatgpt.com/" },
+    { id: "doubao-video-1", platform: "doubao", name: "豆包", capability: "生视频", status: "busy", quota: null, quotaAt: "", pinned: false, url: "https://www.doubao.com/chat/" },
+    { id: "workbuddy-1", platform: "workbuddy", name: "WorkBuddy", capability: "写文", status: "available", quota: null, quotaAt: "", pinned: false, url: "" },
+    { id: "codex-local", platform: "codex", name: "Codex", capability: "代码", status: "available", quota: null, quotaAt: "", pinned: false, url: "" },
   ];
 }
 // Route: capability match, never the master account, skip offline/quota-empty,
@@ -59,11 +59,12 @@ export function routeAccount(accounts, capability, tasks = []) {
 // level: ok | low | empty | unknown ; stale = not grabbed in 2h.
 export function quotaLevel(a, now = Date.now()) {
   const stale = !a.quotaAt || (now - new Date(a.quotaAt).getTime() > 2 * 3600 * 1000);
+  if (a.quotaValue === 0 && !a.quotaZeroConfirmed) return { level: "unknown", stale }; // legacy fake zero
   if (a.status === "quota_empty" || a.quotaValue === 0) return { level: "empty", stale };
   if (a.quotaValue != null && a.quotaUnit === "points")
     return { level: a.quotaValue <= 100 ? "low" : "ok", stale };
   if (a.quota == null) return { level: "unknown", stale };
-  if (a.quota <= 0) return { level: "empty", stale };
+  if (a.quota <= 0) return { level: a.quotaZeroConfirmed ? "empty" : "unknown", stale };
   return { level: a.quota <= 20 ? "low" : "ok", stale };
 }
 export function buildHandoff({ task, capability, accountName, constraints, evidence, acceptance }) {
@@ -132,6 +133,14 @@ export function normalizeState(raw, fallback) {
     if (a.quotaUrl === undefined) a.quotaUrl = "";
     if (a.quotaText === undefined) a.quotaText = "";
     if (a.quotaSource === undefined) a.quotaSource = "";
+    // Repair legacy fake zeros (weak-keyword OCR / API default 0 fields):
+    // unconfirmed 0 becomes unknown, never "quota empty". True zero is
+    // only kept when applyQuota marked quotaZeroConfirmed.
+    if ((a.quotaValue === 0 || a.quota === 0) && !a.quotaZeroConfirmed) {
+      if (a.quotaValue === 0) { a.quotaValue = null; a.quotaText = ""; a.quotaUnit = ""; a.quotaAt = ""; a.quotaSource = ""; }
+      if (a.quota === 0) a.quota = null;
+      if (a.status === "quota_empty") a.status = "available";
+    }
   }
   for (const seed of defaultAccounts().filter(a => ["胡政翰", "胡怡君", "高政翰"].includes(a.name)))
     if (!accounts.some(a => a.name === seed.name)) accounts.push(seed);
@@ -177,41 +186,49 @@ export function parseQuotaText(raw) {
     .replace(/[，]/g, ",").replace(/\s+/g, " ");
   if (!text.trim()) return null;
   const cands = [];
-  const push = (value, unit, score, m) => {
+  const push = (value, unit, score, m, explicitZero = false) => {
     const v = Number(String(value).replace(/,/g, ""));
     if (!Number.isFinite(v) || v < 0) return;
     if (unit === "percent" && v > 100) return;
     if (v >= 2020 && v <= 2035 && unit === "points") return; // year
-    cands.push({ value: v, unit, score, text: m.trim().slice(0, 40) });
+    // A bare 0 near a weak keyword (积分商城/额度入口 + badge 0) is UI noise,
+    // not an empty balance. Zero only counts with explicit context.
+    if (v === 0 && !explicitZero) return;
+    cands.push({ value: v, unit, score, text: m.trim().slice(0, 40), explicitZero: v === 0 && explicitZero });
   };
   let m;
   // keyword ... number [unit]
   const kw = new RegExp("(剩余|可用|余额|积分|额度|点数|灵感值|算力|credits?|balance|remaining|quota)[^0-9%]{0,14}" + NUM + "\\s*(%|积分|点|元)?", "gi");
   while ((m = kw.exec(text))) {
     const unit = m[3] === "%" ? "percent" : (m[3] === "元" || /[¥$]/.test(m[0])) ? "yuan" : "points";
-    push(m[2], unit, 100 + (unit === "percent" ? 0 : 5) + (/剩余|可用|余额|remaining|balance/.test(m[0]) ? 30 : 0) + (m[3] && unit !== "percent" ? 10 : 0), m[0]);
+    const strong = /剩余|可用|余额|remaining|balance/.test(m[0]);
+    push(m[2], unit, 100 + (unit === "percent" ? 0 : 5) + (strong ? 30 : 0) + (m[3] && unit !== "percent" ? 10 : 0), m[0], strong || !!m[3]);
   }
   // number + explicit points unit
   const pu = new RegExp(NUM + "\\s*(积分|点数|credits?)", "gi");
-  while ((m = pu.exec(text))) push(m[1], "points", 80, m[0]);
+  while ((m = pu.exec(text))) push(m[1], "points", 80, m[0], true); // explicit unit: 0积分 is a true zero
   // number % near quota words (either side, short window)
   const pc = new RegExp(NUM + "\\s*%", "g");
   while ((m = pc.exec(text))) {
     const around = text.slice(Math.max(0, m.index - 16), m.index + m[0].length + 16);
-    if (/剩余|可用|额度|用量|已用|used|remaining/.test(around)) push(m[1], "percent", 90, around);
+    const usedCtx = /已用|用量|used/.test(around) && !/剩余|可用|remaining/.test(around);
+    if (usedCtx) push(100 - Number(m[1]), "percent", 90, around, true); // 已用100% = true zero left
+    else if (/剩余|可用|额度|remaining/.test(around)) push(m[1], "percent", 90, around, /剩余|可用|remaining/.test(around));
   }
   // fraction used/total -> remaining percent (only with quota context)
   const fr = new RegExp(NUM + "\\s*/\\s*" + NUM, "g");
   while ((m = fr.exec(text))) {
     const around = text.slice(Math.max(0, m.index - 16), m.index + m[0].length + 8);
     const used = Number(m[1].replace(/,/g, "")), total = Number(m[2].replace(/,/g, ""));
-    if (total > 0 && used <= total && /已用|用量|额度|积分|used/.test(around))
-      push(Math.round((1 - used / total) * 100), "percent", 70, around);
+    if (total > 0 && used <= total && /剩余|可用|remaining/.test(around))
+      push(Math.round(used / total * 100), "percent", 70, around, true);
+    else if (total > 0 && used <= total && /已用|用量|used/.test(around))
+      push(Math.round((1 - used / total) * 100), "percent", 70, around, true);
   }
   if (!cands.length) return null;
   cands.sort((a, b) => b.score - a.score);
-  const { value, unit, text: t } = cands[0];
-  return { value, unit, text: t };
+  const { value, unit, text: t, explicitZero } = cands[0];
+  return { value, unit, text: t, explicitZero: !!explicitZero };
 }
 // Parse shumiao/OpenAI-compatible gateway responses (several shapes tried).
 export function parseApiQuota(bodies) {
@@ -221,9 +238,9 @@ export function parseApiQuota(bodies) {
     if (!j || typeof j !== "object") continue;
     const d = j.data && typeof j.data === "object" ? j.data : j;
     // New-API style: quota in internal units (500000 = $1), show raw quota
-    if (Number.isFinite(d.quota)) return { value: d.quota, unit: "points", text: "API quota " + d.quota };
-    if (Number.isFinite(d.balance)) return { value: d.balance, unit: "yuan", text: "API balance " + d.balance };
-    if (Number.isFinite(d.remaining)) return { value: d.remaining, unit: "points", text: "API remaining " + d.remaining };
+    if (Number.isFinite(d.quota) && d.quota > 0) return { value: d.quota, unit: "points", text: "API quota " + d.quota };
+    if (Number.isFinite(d.balance) && d.balance > 0) return { value: d.balance, unit: "yuan", text: "API balance " + d.balance };
+    if (Number.isFinite(d.remaining) && d.remaining > 0) return { value: d.remaining, unit: "points", text: "API remaining " + d.remaining };
     // OpenAI billing style
     if (Number.isFinite(d.hard_limit_usd)) return { value: d.hard_limit_usd, unit: "yuan", text: "API limit $" + d.hard_limit_usd };
     if (Number.isFinite(d.total_usage)) return { value: Math.round(d.total_usage) / 100, unit: "yuan", text: "API used $" + (Math.round(d.total_usage) / 100) };
@@ -234,6 +251,13 @@ export function formatQuota(q) {
   if (!q) return "";
   const v = Number.isInteger(q.value) ? q.value : Math.round(q.value * 100) / 100;
   return q.unit === "percent" ? v + "%" : q.unit === "yuan" ? "¥" + v : v + "积分";
+}
+// Gate before writing a grabbed value: unconfirmed zero is "not grabbed",
+// keep the old value and mark unknown instead of overwriting with 0.
+export function acceptQuota(q){
+  if (!q || !Number.isFinite(q.value) || q.value < 0) return null;
+  if (q.value === 0 && !q.explicitZero) return null;
+  return q;
 }
 // ---- auto-update version compare (pure, tested) ----
 export function compareVersion(a, b) {

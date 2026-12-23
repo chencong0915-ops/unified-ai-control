@@ -165,7 +165,7 @@ body.dark .board .col{background:#273449}.wall{display:grid;grid-template-column
 
 <script src="./vendor/tesseract.min.js"></script>
 <script type="module">
-import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, normalizeState, isHttpUrl, clampQuota, localDateStr, parseQuotaText, parseApiQuota, formatQuota, compareVersion, QUOTA_DEFAULTS, quotaLevel, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, attachResults, healthIssues, quotaAlerts, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, encryptBackup, decryptBackup, bytesToB64, b64ToBytes, accountAvatarLabel, isAvatarDataUrl, squareCrop, classifyQuotaFailure, grabSummaryText } from "./logic.js";
+import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, normalizeState, isHttpUrl, clampQuota, localDateStr, parseQuotaText, parseApiQuota, formatQuota, compareVersion, QUOTA_DEFAULTS, quotaLevel, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, attachResults, healthIssues, quotaAlerts, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, encryptBackup, decryptBackup, bytesToB64, b64ToBytes, accountAvatarLabel, isAvatarDataUrl, squareCrop, classifyQuotaFailure, grabSummaryText, acceptQuota } from "./logic.js";
 const T = window.__TAURI__?.core;
 const invoke = async (cmd, args) => { if (!T) throw new Error("browser-preview"); return T.invoke(cmd, args); };
 let state = { accounts: defaultAccounts(), tasks: [], platforms: PLATFORMS, ui: { leftCollapsed: false, rightCollapsed: false }, queueDir: "E:\\muse\\agent-queue", current: "muse-main" };
@@ -209,13 +209,13 @@ function render(){
   const lowCount = sorted.filter(a=>["low","empty"].includes(quotaLevel(a).level) && a.id!=="muse-main").length;
   const qw=$("quotaWarn"); qw.style.display=lowCount?"inline-block":"none"; qw.textContent=lowCount?("⚠ "+lowCount+" 个号额度低/完"):"";
   $("accounts").innerHTML = sorted.map((a,idx) => { const ql=quotaLevel(a); const barColor={ok:"#38a169",low:"#dd6b20",empty:"#e53e3e",unknown:"#a0aec0"}[ql.level]; return `
-    <div class="acct ${a.id===state.current?"sel":""}" data-acct="${esc(a.id)}" draggable="true" aria-label="${esc(a.name)}" data-tip="${esc(a.name)}|${esc(plat(a.platform).name)} · ${esc(a.capability)} · ${statusName(a.status)}|${a.quotaText?"额度 "+esc(a.quotaText):"额度 "+(a.quota??"-")+"%"}${idx<9?" · Ctrl+"+(idx+1):""}">
+    <div class="acct ${a.id===state.current?"sel":""}" data-acct="${esc(a.id)}" draggable="true" aria-label="${esc(a.name)}" data-tip="${esc(a.name)}|${esc(plat(a.platform).name)} · ${esc(a.capability)} · ${statusName(a.status)}|${a.quotaText?"额度 "+esc(a.quotaText):a.quota!=null?"额度 "+a.quota+"%":"额度 未知"}${idx<9?" · Ctrl+"+(idx+1):""}">
       <div class="row"><div class="avatar-wrap"><div class="avatar" style="background:${esc(plat(a.platform).color)}">${isAvatarDataUrl(a.avatar)?`<img src="${a.avatar}" alt="">`:esc(accountAvatarLabel(a.name))}</div><span class="plat-badge">${esc(plat(a.platform).short)}</span>
       <div class="dot" style="background:${statusColor(a.status)}" title="${statusName(a.status)}"></div></div>
       <div class="name">${esc(a.name)}${a.id==="muse-main"?" 👑":""}${idx<9?`<span class="kbd">Ctrl+${idx+1}</span>`:""}</div></div>
       <span class="tag">${esc(a.capability)}</span>${(a.tags||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join("")}${a.note?`<div class="quota">${esc(a.note)}</div>`:""}${forecastShots(a)!=null?`<div class="quota">预计还能生成约 ${forecastShots(a)} 镜(估算)</div>`:""}
       <div class="quota"><span title="额度状态">${{ok:"🟢",low:"🟠",empty:"🔴",unknown:"⚪"}[ql.level]}</span><div class="bar"><i style="width:${Math.max(0,Math.min(100,a.quota??0))}%;background:${barColor}"></i></div>
-      <span>${a.quotaText ? "额度 "+esc(a.quotaText) : "额度 "+(a.quota??"-")+"%"}${a.quotaAt ? " · "+esc(a.quotaAt.replace("T"," ").slice(5,16)) : ""}${a.quotaSource==="ocr"?" · 自动识别":a.quotaSource==="api"?" · API":""}${a.status==="busy"?" · 忙碌":""}${ql.level==="low"?" · 额度低":ql.level==="empty"?" · 额度完":""}${ql.stale&&a.quotaAt?" · 数据旧":""}</span></div>
+      <span>${a.quotaText ? "额度 "+esc(a.quotaText) : a.quota!=null ? "额度 "+a.quota+"%" : "额度 未知(未抓到)"}${a.quotaAt ? " · "+esc(a.quotaAt.replace("T"," ").slice(5,16)) : ""}${a.quotaSource==="ocr"?" · 自动识别":a.quotaSource==="api"?" · API":""}${a.status==="busy"?" · 忙碌":""}${ql.level==="low"?" · 额度低":ql.level==="empty"?" · 额度完":""}${ql.stale&&a.quotaAt?" · 数据旧":""}</span></div>
     </div>`; }).join("");
   document.querySelectorAll("[data-acct]").forEach(el => el.onclick = () => selectAccount(el.dataset.acct));
 
@@ -361,7 +361,7 @@ function openManage(){
       <input data-apikey="${esc(a.id)}" type="password" value="${esc(a.apiKey || "")}" placeholder="API密钥(只存本机,不上传)" style="flex-basis:100%">` : ""}
       </div>`).join("") +
     `<details><summary style="font-size:13px;color:#718096;cursor:pointer">识别失败兜底:手动改额度百分比</summary>` +
-    state.accounts.map(a => `<div class="mrow"><b style="flex:1">${esc(a.name)}</b>额度 <input type="number" min="0" max="100" value="${a.quota??100}" data-q="${esc(a.id)}">%</div>`).join("") +
+    state.accounts.map(a => `<div class="mrow"><b style="flex:1">${esc(a.name)}</b>额度 <input type="number" min="0" max="100" value="${a.quota??""}" placeholder="未知" data-q="${esc(a.id)}">%</div>`).join("") +
     `</details><label>Codex 队列目录</label><input id="qDir" value="${esc(state.queueDir)}">
      <div class="foot"><button id="mCancel">取消</button><button class="primary" id="mOk">保存</button></div>`);
   $("mCancel").onclick = closeModal;
@@ -403,7 +403,7 @@ function openNewTask(){
     <div class="route-preview" id="routePreview"></div>
     <div class="foot"><button id="tCancel">取消</button><button class="primary" id="tOk">派单并复制交接包</button></div>`);
   const updPreview = () => { const a = routeAccount(state.accounts, $("tCap").value, state.tasks);
-    $("routePreview").innerHTML = a ? `将派给 <b>${esc(a.name)}</b>(${esc(plat(a.platform).name)} · ${esc(a.capability)}) · 额度 ${a.quotaText?esc(a.quotaText):(a.quota??"-")+"%"}<br>生成默认使用词元,不用免费额度;交接包自动复制并切到该号,你确认发送。`
+    $("routePreview").innerHTML = a ? `将派给 <b>${esc(a.name)}</b>(${esc(plat(a.platform).name)} · ${esc(a.capability)}) · 额度 ${a.quotaText?esc(a.quotaText):a.quota!=null?a.quota+"%":"未知"}<br>生成默认使用词元,不用免费额度;交接包自动复制并切到该号,你确认发送。`
       : "⚠ 没有可用账号接这一单,先看左栏额度灯/账号状态。"; };
   $("tCap").onchange = updPreview; updPreview();
   $("tTpl").onchange = () => { const tp=(state.templates||[]).find(x=>x.id===$("tTpl").value); if(!tp) return;
@@ -466,7 +466,7 @@ $("hubManage").onclick = openManage;
 $("newTask").onclick = openNewTask;
 $("allTasks").onclick = () => toast("任务都在右栏,最近 8 条;完整记录在 data/state.json");
 // ---- quota auto-grab (zero manual routine) + auto-update ----
-const APP_VERSION = "0.4.7";
+const APP_VERSION = "0.4.8";
 $("verTag").textContent = "v" + APP_VERSION;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let ocrWorker = null;
@@ -480,7 +480,10 @@ async function getOcr(){
   });
   return ocrWorker;
 }
-function applyQuota(a, q, source){
+function applyQuota(a, rawQ, source){
+  const q = acceptQuota(rawQ);
+  if (!q) { const e = new Error("页面没显示额度数字(不等于掉登录,保留旧值标未知)"); e.kind = "no-number"; throw e; }
+  a.quotaZeroConfirmed = q.value === 0;
   const prev = a.quotaValue!=null ? a.quotaValue : a.quota;
   const nowV = q.unit==="percent" ? q.value : q.value;
   state.quotaHistory = state.quotaHistory||[];
