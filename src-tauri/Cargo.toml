@@ -1,6 +1,6 @@
 [package]
 name = "unified-ai-control"
-version = "0.4.10"
+version = "0.4.11"
 edition = "2021"
 
 [build-dependencies]
@@ -10,3 +10,10 @@ tauri-build = { version = "=2.7.6", features = [] }
 tauri = { version = "=2.12.7", features = ["unstable"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# Direct deps for WebView2 CapturePreview (silent background quota grab).
+# Pinned to the exact versions wry 0.57.4 already pulls into Cargo.lock,
+# so --locked builds stay reproducible.
+[target.'cfg(windows)'.dependencies]
+webview2-com = "=0.39.1"
+windows = { version = "=0.62.2", features = ["Win32_System_Com", "Win32_UI_Shell"] }

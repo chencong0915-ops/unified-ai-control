@@ -137,6 +137,27 @@ check("backfill sim: split legacy homes recover sub-accounts, keep main",
   recovered.hu.bytes === 25 * MB && recovered.gao.bytes === 28 * MB
   && recovered.main.bytes === 30 * MB);
 
+// ---- 6. Silent background quota grab (connor: foreground switching
+// interrupts work). Grab must use the off-screen quota view + WebView2
+// CapturePreview, and must never select/navigate the foreground account.
+check("background quota view command present",
+  mainRs.includes("open_quota_view") && mainRs.includes("capture_quota_view")
+  && mainRs.includes("CapturePreview") && mainRs.includes("quota-"));
+check("quota view parked off-screen, never focused",
+  mainRs.includes("LogicalPosition::new(-10000.0, -10000.0), LogicalSize::new(1280.0, 900.0)"));
+check("frontend grabs via background quota view",
+  indexHtml.includes('invoke("open_quota_view"')
+  && indexHtml.includes('invoke("capture_quota_view"'));
+check("grab never switches foreground account",
+  !indexHtml.includes("selectAccount(a.id, false)")
+  && !indexHtml.includes("selectAccount(original")
+  && !indexHtml.includes('invoke("navigate_account", { id: a.id, url: quotaUrl })'));
+const cargoTomlText = read("src-tauri/Cargo.toml");
+check("webview2-com/windows pinned to lockfile versions",
+  cargoTomlText.includes('webview2-com = "=0.39.1"')
+  && cargoTomlText.includes('version = "=0.62.2"')
+  && cargoLock.includes('"webview2-com",') && cargoLock.includes('"windows",'));
+
 // ---- 5. Optional live update-chain check (--online) ----
 if (process.argv.includes("--online")) {
   const { createHash } = await import("node:crypto");

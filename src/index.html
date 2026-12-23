@@ -225,7 +225,7 @@ function render(){
       <div class="name">${esc(a.name)}${a.id==="muse-main"?" 👑":""}${idx<9?`<span class="kbd">Ctrl+${idx+1}</span>`:""}</div></div>
       <span class="tag">${esc(a.capability)}</span>${(a.tags||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join("")}${a.note?`<div class="quota">${esc(a.note)}</div>`:""}${forecastShots(a)!=null?`<div class="quota">预计还能生成约 ${forecastShots(a)} 镜(估算)</div>`:""}
       <div class="quota"><span title="额度状态">${{ok:"🟢",low:"🟠",empty:"🔴",unknown:"⚪"}[ql.level]}</span><div class="bar"><i style="width:${Math.max(0,Math.min(100,a.quota??0))}%;background:${barColor}"></i></div>
-      <span>${a.quotaText ? "额度 "+esc(a.quotaText) : a.quota!=null ? "额度 "+a.quota+"%" : "额度 未知(未抓到)"}${a.quotaAt ? " · "+esc(a.quotaAt.replace("T"," ").slice(5,16)) : ""}${a.quotaSource==="ocr"?" · 自动识别":a.quotaSource==="api"?" · API":""}${a.status==="busy"?" · 忙碌":""}${ql.level==="low"?" · 额度低":ql.level==="empty"?" · 额度完":""}${ql.stale&&a.quotaAt?" · 数据旧":""}</span></div>
+      <span>${a.quotaText ? "额度 "+esc(a.quotaText) : a.quota!=null ? "额度 "+a.quota+"%" : "额度 未知(未抓到)"}${a.quotaAt ? " · "+esc(a.quotaAt.replace("T"," ").slice(5,16)) : ""}${a.quotaSource==="ocr"?" · 后台识别":a.quotaSource==="api"?" · API":""}${a.status==="busy"?" · 忙碌":""}${ql.level==="low"?" · 额度低":ql.level==="empty"?" · 额度完":""}${ql.stale&&a.quotaAt?" · 数据旧":""}</span></div>
     </div>`; }).join("");
   document.querySelectorAll("[data-acct]").forEach(el => el.onclick = () => selectAccount(el.dataset.acct));
 
@@ -476,7 +476,7 @@ $("hubManage").onclick = openManage;
 $("newTask").onclick = openNewTask;
 $("allTasks").onclick = () => toast("任务都在右栏,最近 8 条;完整记录在 data/state.json");
 // ---- quota auto-grab (zero manual routine) + auto-update ----
-const APP_VERSION = "0.4.10";
+const APP_VERSION = "0.4.11";
 $("verTag").textContent = "v" + APP_VERSION;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let ocrWorker = null;
@@ -525,19 +525,20 @@ async function grabOne(a){
   }
   if (!a.url) return; // no web page (Codex/local): nothing to read
   const quotaUrl = a.quotaUrl || QUOTA_DEFAULTS[a.platform] || a.url;
-  await selectAccount(a.id, false);
-  await sleep(600);
-  if (quotaUrl !== a.url) { await invoke("navigate_account", { id: a.id, url: quotaUrl }).catch(()=>{}); }
+  // Silent background grab (v0.4.11): a dedicated off-screen quota view
+  // sharing this account's login renders itself for OCR. The foreground
+  // account, current selection and working page are never touched.
   let lastText = "";
   for (let attempt = 0; attempt < 2; attempt++) {
+    await invoke("open_quota_view", { id: a.id, url: quotaUrl });
     await sleep(attempt ? 2500 : 3500); // page load; retry once if unreadable
-    const b64 = await captureCenter();
+    const b64 = await invoke("capture_quota_view", { id: a.id });
     const worker = await getOcr();
     const { data } = await worker.recognize("data:image/png;base64," + b64);
     lastText = data.text || "";
     const q = parseQuotaText(lastText);
     if (q) { applyQuota(a, q, "ocr"); return; }
-    if (attempt === 0) await invoke("navigate_account", { id: a.id, url: quotaUrl }).catch(()=>{});
+    // retry loop re-opens (re-navigates) the background quota view
   }
   const c = classifyQuotaFailure(lastText);
   const err = new Error(c.label); err.kind = c.kind; throw err;
@@ -558,22 +559,19 @@ async function grabAll(reason){
   // runs for minutes, and a silent return looks exactly like a dead button.
   if (!T) { if (manual) toast("浏览器预览不能抓额度,请在桌面程序里点刷新额度"); return; }
   if (grabbing) { toast("额度正在抓取中(" + grabProgress.done + "/" + grabProgress.total + (grabProgress.current ? ",当前 " + grabProgress.current : "") + "),不用重复点,抓完会汇总提示"); return; }
-  if ($("modal").classList.contains("open")) {
-    if (manual) toast("有弹窗开着,额度抓取已排队,关掉弹窗后自动开始");
-    setTimeout(() => grabAll(reason), manual ? 10000 : 5 * 60 * 1000); return;
-  }
+  // Background grab runs even with a modal open: it never switches the
+  // foreground account or touches the page being worked on.
   const targets = state.accounts.filter(a => a.url || a.apiKey);
   if (!targets.length) { toast("没有可抓额度的账号(账号管理里给账号填官方页面地址或 API 密钥)"); return; }
   grabbing = true;
   grabProgress = { done: 0, total: targets.length, current: "" };
-  const original = state.current;
   const results = [];
   quotaBtnState();
-  toast("正在抓取额度 0/" + targets.length + ",逐个账号读取,稍等…", 0);
+  toast("后台抓取额度 0/" + targets.length + ",不切账号,你继续工作…", 0);
   try {
     for (const a of targets) {
       grabProgress.current = a.name; quotaBtnState();
-      toast("正在抓取额度 " + (grabProgress.done + 1) + "/" + targets.length + ":" + a.name + "…", 0);
+      toast("后台抓取额度 " + (grabProgress.done + 1) + "/" + targets.length + ":" + a.name + "(不切账号)…", 0);
       try {
         await withTimeout(grabOne(a), 45000, "抓取超时(页面或识别卡住,已跳过这个号)");
         results.push({ name: a.name, ok: true, quotaText: a.quotaText || "" });
@@ -587,7 +585,6 @@ async function grabAll(reason){
   } finally {
     grabbing = false; grabProgress.current = ""; quotaBtnState();
   }
-  await selectAccount(original, false).catch(() => {});
   logOp(state, "额度抓取 " + results.filter(r => r.ok).length + "/" + results.length + " 成功");
   save();
   toast(grabSummaryText(results), 12000);

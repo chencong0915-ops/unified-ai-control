@@ -467,6 +467,121 @@ fn navigate_account(app: tauri::AppHandle, id: String, url: String) -> Result<()
     }
 }
 
+// ---- silent background quota grab (2026-12-23 v0.4.11) ----
+// connor: switching to each account in the foreground to read its quota
+// interrupts work. Each account now gets a dedicated OFF-SCREEN child
+// webview (label quota-<id>) sharing the account's own profile dir (same
+// login), parked at (-10000,-10000) at a fixed 1280x900. It is never
+// focused and never shown; the foreground account view, the current
+// selection and the page the user is working on are never touched.
+// Capture uses WebView2 CapturePreview (the webview renders itself to a
+// PNG stream) instead of CopyFromScreen, so nothing must be visible.
+// Still no script injection and no cookie reading: screenshot OCR + API.
+fn quota_label(id: &str) -> String { format!("quota-{}", safe_id(id)) }
+
+#[tauri::command]
+async fn open_quota_view(app: tauri::AppHandle, id: String, url: String) -> Result<(), String> {
+    let parsed: tauri::Url = url.parse().map_err(|_| "bad url".to_string())?;
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return Err("only http/https urls".to_string());
+    }
+    let lbl = quota_label(&id);
+    if let Some(v) = app.get_webview(&lbl) {
+        let _ = v.set_position(LogicalPosition::new(-10000.0, -10000.0));
+        let _ = v.set_size(LogicalSize::new(1280.0, 900.0));
+        return v.navigate(parsed).map_err(|e| e.to_string());
+    }
+    let profile = base_dir().join("profiles").join(safe_id(&id));
+    fs::create_dir_all(&profile).map_err(|e| e.to_string())?;
+    let window = app.get_window("main").ok_or("main window missing")?;
+    let builder = tauri::webview::WebviewBuilder::new(&lbl, WebviewUrl::External(parsed))
+        .data_directory(profile);
+    window
+        .add_child(builder, LogicalPosition::new(-10000.0, -10000.0), LogicalSize::new(1280.0, 900.0))
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(windows)]
+async fn capture_preview_png(view: &tauri::Webview) -> Result<Vec<u8>, String> {
+    use std::sync::{mpsc, Arc};
+    let (tx, rx) = mpsc::channel::<Result<Vec<u8>, String>>();
+    let tx = Arc::new(Mutex::new(Some(tx)));
+    let tx_main = tx.clone();
+    view.with_webview(move |platform| {
+        use webview2_com::CapturePreviewCompletedHandler;
+        use webview2_com::Microsoft::Web::WebView2::Win32::*;
+        use windows::Win32::System::Com::{IStream, STREAM_SEEK_SET};
+        use windows::Win32::UI::Shell::SHCreateMemStream;
+        let fail = |msg: String| {
+            if let Ok(mut g) = tx_main.lock() {
+                if let Some(s) = g.take() { let _ = s.send(Err(msg)); }
+            }
+        };
+        unsafe {
+            let core = match platform.controller().CoreWebView2() {
+                Ok(c) => c,
+                Err(e) => { fail(format!("quota webview not ready: {:?}", e)); return; }
+            };
+            let stream: IStream = match SHCreateMemStream(None) {
+                Some(s) => s,
+                None => { fail("capture stream failed".to_string()); return; }
+            };
+            let stream_clone = stream.clone();
+            let tx_done = tx_main.clone();
+            let handler = CapturePreviewCompletedHandler::create(Box::new(move |result| {
+                let out = (|| -> Result<Vec<u8>, String> {
+                    result.map_err(|e| format!("CapturePreview failed: {:?}", e))?;
+                    stream_clone.Seek(0, STREAM_SEEK_SET, None)
+                        .map_err(|e| format!("capture seek failed: {:?}", e))?;
+                    let mut bytes: Vec<u8> = Vec::new();
+                    let mut buf = [0u8; 8192];
+                    loop {
+                        let mut read = 0u32;
+                        stream_clone
+                            .Read(buf.as_mut_ptr() as *mut _, buf.len() as u32, Some(&mut read))
+                            .ok()
+                            .map_err(|e| format!("capture read failed: {:?}", e))?;
+                        if read == 0 { break; }
+                        bytes.extend_from_slice(&buf[..read as usize]);
+                        if bytes.len() > 20_000_000 { return Err("capture too large".to_string()); }
+                    }
+                    if bytes.is_empty() { return Err("background capture empty".to_string()); }
+                    Ok(bytes)
+                })();
+                if let Ok(mut g) = tx_done.lock() {
+                    if let Some(s) = g.take() { let _ = s.send(out); }
+                }
+                Ok(())
+            }));
+            if let Err(e) = core.CapturePreview(
+                COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, &stream, &handler) {
+                fail(format!("CapturePreview call failed: {:?}", e));
+            }
+        }
+    }).map_err(|e| e.to_string())?;
+    let joined = tauri::async_runtime::spawn_blocking(move || {
+        rx.recv_timeout(std::time::Duration::from_secs(15))
+    }).await.map_err(|e| e.to_string())?;
+    joined.map_err(|_| "background capture timeout".to_string())?
+}
+
+#[tauri::command]
+async fn capture_quota_view(app: tauri::AppHandle, id: String) -> Result<String, String> {
+    let view = app.get_webview(&quota_label(&id)).ok_or("quota view not open")?;
+    #[cfg(windows)]
+    {
+        let png = capture_preview_png(&view).await?;
+        if png.len() < 100 { return Err("background capture empty".to_string()); }
+        Ok(b64_encode(&png))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = view;
+        Err("background capture is Windows-only".to_string())
+    }
+}
+
 // Screenshot a physical-pixel screen region (the embedded account page area)
 // via built-in .NET System.Drawing; returns base64 PNG for local OCR.
 #[tauri::command]
@@ -750,6 +865,8 @@ fn main() {
             read_queue_status,
             dispatch_codex,
             navigate_account,
+            open_quota_view,
+            capture_quota_view,
             capture_region,
             fetch_api_quota,
             check_update,
