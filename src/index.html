@@ -165,7 +165,7 @@ body.dark .board .col{background:#273449}.wall{display:grid;grid-template-column
 
 <script src="./vendor/tesseract.min.js"></script>
 <script type="module">
-import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, normalizeState, isHttpUrl, clampQuota, localDateStr, parseQuotaText, parseApiQuota, formatQuota, compareVersion, QUOTA_DEFAULTS, quotaLevel, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, attachResults, healthIssues, quotaAlerts, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, encryptBackup, decryptBackup, bytesToB64, b64ToBytes, accountAvatarLabel, isAvatarDataUrl, squareCrop, classifyQuotaFailure } from "./logic.js";
+import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, normalizeState, isHttpUrl, clampQuota, localDateStr, parseQuotaText, parseApiQuota, formatQuota, compareVersion, QUOTA_DEFAULTS, quotaLevel, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, attachResults, healthIssues, quotaAlerts, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, encryptBackup, decryptBackup, bytesToB64, b64ToBytes, accountAvatarLabel, isAvatarDataUrl, squareCrop, classifyQuotaFailure, grabSummaryText } from "./logic.js";
 const T = window.__TAURI__?.core;
 const invoke = async (cmd, args) => { if (!T) throw new Error("browser-preview"); return T.invoke(cmd, args); };
 let state = { accounts: defaultAccounts(), tasks: [], platforms: PLATFORMS, ui: { leftCollapsed: false, rightCollapsed: false }, queueDir: "E:\\muse\\agent-queue", current: "muse-main" };
@@ -174,7 +174,7 @@ const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;
 const plat = id => state.platforms.find(p => p.id === id) || { name: id, short: "?", color: "#718096", url: "" };
 const statusColor = s => ({available:"#38a169",busy:"#dd6b20",quota_empty:"#a0aec0",offline:"#e53e3e"}[s] || "#a0aec0");
 const statusName = s => ({available:"可用",busy:"忙碌",quota_empty:"额度完",offline:"离线"}[s] || s);
-function toast(msg){ const t=$("toast"); t.textContent=msg; t.style.display="block"; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display="none", msg.length>60?8000:2600); }
+function toast(msg,ms){ const t=$("toast"); t.textContent=msg; t.style.display="block"; clearTimeout(t._h); const d=ms!=null?ms:(msg.length>60?8000:2600); if(d>0) t._h=setTimeout(()=>t.style.display="none",d); }
 
 async function load(){
   let raw = null;
@@ -466,7 +466,7 @@ $("hubManage").onclick = openManage;
 $("newTask").onclick = openNewTask;
 $("allTasks").onclick = () => toast("任务都在右栏,最近 8 条;完整记录在 data/state.json");
 // ---- quota auto-grab (zero manual routine) + auto-update ----
-const APP_VERSION = "0.4.6";
+const APP_VERSION = "0.4.7";
 $("verTag").textContent = "v" + APP_VERSION;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let ocrWorker = null;
@@ -530,22 +530,54 @@ async function grabOne(a){
   const err = new Error(c.label); err.kind = c.kind; throw err;
 }
 let grabbing = false;
+let grabProgress = { done: 0, total: 0, current: "" };
+function quotaBtnState(){
+  const b = $("btnQuota"); if (!b) return;
+  if (grabbing) { b.disabled = true; b.textContent = "抓取中 " + grabProgress.done + "/" + grabProgress.total + (grabProgress.current ? " · " + grabProgress.current : ""); }
+  else { b.disabled = false; b.textContent = "刷新额度"; }
+}
+function withTimeout(promise, ms, label){
+  return Promise.race([promise, new Promise((_, rej) => setTimeout(() => { const e = new Error(label); e.kind = "capture"; rej(e); }, ms))]);
+}
 async function grabAll(reason){
-  if (grabbing || !T) return;
-  if ($("modal").classList.contains("open")) { setTimeout(() => grabAll(reason), 5 * 60 * 1000); return; }
-  grabbing = true;
-  const original = state.current;
-  toast("正在自动抓取各账号额度…");
-  let okCount = 0, failCount = 0;
-  for (const a of state.accounts) {
-    if (!a.url && !a.apiKey) continue;
-    try { await grabOne(a); okCount++; }
-    catch(e){ a.quotaFail = (a.quotaFail || 0) + 1; a.quotaError = String(e.message || e).slice(0, 120); a.quotaErrorKind = e.kind || "capture"; failCount++; }
-    save(); render();
+  const manual = /manual|shortcut/.test(reason || "");
+  // Never swallow a manual click silently: auto-grab (startup/interval)
+  // runs for minutes, and a silent return looks exactly like a dead button.
+  if (!T) { if (manual) toast("浏览器预览不能抓额度,请在桌面程序里点刷新额度"); return; }
+  if (grabbing) { toast("额度正在抓取中(" + grabProgress.done + "/" + grabProgress.total + (grabProgress.current ? ",当前 " + grabProgress.current : "") + "),不用重复点,抓完会汇总提示"); return; }
+  if ($("modal").classList.contains("open")) {
+    if (manual) toast("有弹窗开着,额度抓取已排队,关掉弹窗后自动开始");
+    setTimeout(() => grabAll(reason), manual ? 10000 : 5 * 60 * 1000); return;
   }
-  grabbing = false;
-  await selectAccount(original, false);
-  toast("额度抓取完成:成功 " + okCount + " 个" + (failCount ? ",失败 " + failCount + " 个(账号管理里看额度页地址)" : ""));
+  const targets = state.accounts.filter(a => a.url || a.apiKey);
+  if (!targets.length) { toast("没有可抓额度的账号(账号管理里给账号填官方页面地址或 API 密钥)"); return; }
+  grabbing = true;
+  grabProgress = { done: 0, total: targets.length, current: "" };
+  const original = state.current;
+  const results = [];
+  quotaBtnState();
+  toast("正在抓取额度 0/" + targets.length + ",逐个账号读取,稍等…", 0);
+  try {
+    for (const a of targets) {
+      grabProgress.current = a.name; quotaBtnState();
+      toast("正在抓取额度 " + (grabProgress.done + 1) + "/" + targets.length + ":" + a.name + "…", 0);
+      try {
+        await withTimeout(grabOne(a), 45000, "抓取超时(页面或识别卡住,已跳过这个号)");
+        results.push({ name: a.name, ok: true, quotaText: a.quotaText || "" });
+      } catch(e) {
+        a.quotaFail = (a.quotaFail || 0) + 1;
+        a.quotaError = String(e.message || e).slice(0, 120); a.quotaErrorKind = e.kind || "capture";
+        results.push({ name: a.name, ok: false, error: a.quotaError });
+      }
+      grabProgress.done++; save(); render(); quotaBtnState();
+    }
+  } finally {
+    grabbing = false; grabProgress.current = ""; quotaBtnState();
+  }
+  await selectAccount(original, false).catch(() => {});
+  logOp(state, "额度抓取 " + results.filter(r => r.ok).length + "/" + results.length + " 成功");
+  save();
+  toast(grabSummaryText(results), 12000);
 }
 $("btnQuota").onclick = () => grabAll("manual-refresh");
 // startup: first grab after login pages settle, then every 30 minutes

@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, isHttpUrl, clampQuota, normalizeState, localDateStr, quotaLevel, encryptBackup, decryptBackup, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, parseResultFiles, attachResults, healthIssues, classifyQuotaFailure, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig } from "../src/logic.js";
+import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, isHttpUrl, clampQuota, normalizeState, localDateStr, quotaLevel, encryptBackup, decryptBackup, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, parseResultFiles, attachResults, healthIssues, classifyQuotaFailure, grabSummaryText, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig } from "../src/logic.js";
 const acc = defaultAccounts();
 let n = 0; const ok = (name, fn) => { fn(); n++; console.log("PASS", name); };
 ok("video routes to muse sub accounts first", () => {
@@ -267,6 +267,18 @@ ok("health merges per account, old generic error not login",()=>{
   assert.ok(!/超过2小时/.test(h[0].issue));
   hu.quotaErrorKind="login";
   assert.ok(/疑似掉登录/.test(healthIssues(a).find(x=>x.id===hu.id).issue));
+});
+ok("grab summary names successes and failure reasons",()=>{
+  const t=grabSummaryText([
+    {name:"LibTV",ok:true,quotaText:"剩余 856 积分"},
+    {name:"胡政翰",ok:false,error:"页面没显示额度数字(不等于掉登录)"},
+    {name:"豆包",ok:false,error:"抓取超时"},
+    {name:"ChatGPT",ok:false,error:"API没返回额度"},
+    {name:"高政翰",ok:false,error:"截图异常"},
+  ]);
+  assert.ok(t.includes("成功 1 个")&&t.includes("LibTV 剩余 856 积分"));
+  assert.ok(t.includes("失败 4 个")&&t.includes("胡政翰(页面没显示额度数字")&&t.includes("等"));
+  assert.equal(grabSummaryText([]),"额度抓取完成:成功 0 个");
 });
 console.log("ALL TESTS PASS", n);
 // Release gate (version drift / ASCII installer / update+migration safeguards).

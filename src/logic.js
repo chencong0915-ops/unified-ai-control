@@ -366,6 +366,14 @@ export function healthIssues(accounts, now=Date.now()){
   return out;
 }
 export function quotaAlerts(accounts){ return healthIssues(accounts).filter(x=>/额度/.test(x.issue)); }
+// Final one-line summary of a quota grab round, failures named with reasons
+// (max 3 listed) so a manual refresh always ends with visible feedback.
+export function grabSummaryText(results){
+  const ok=results.filter(r=>r.ok), bad=results.filter(r=>!r.ok);
+  let s="额度抓取完成:成功 "+ok.length+" 个"+(ok.length?"("+ok.map(r=>r.name+(r.quotaText?" "+r.quotaText:"")).join("、")+")":"");
+  if(bad.length) s+=";失败 "+bad.length+" 个:"+bad.slice(0,3).map(r=>r.name+"("+r.error+")").join("、")+(bad.length>3?" 等":"");
+  return s;
+}
 // per-shot cost estimate: points accounts use costPerShot, percent accounts
 // assume 1 shot ~= 5% unless history says otherwise (labelled estimate in UI)
 export function forecastShots(a, costPerShot=70){
