@@ -56,17 +56,6 @@ fn base_dir() -> PathBuf {
     }
     dir
 }
-fn dir_bytes(dir: &PathBuf) -> u64 {
-    let mut total = 0u64;
-    if let Ok(rd) = fs::read_dir(dir) {
-        for e in rd.flatten() {
-            if let Ok(m) = e.metadata() {
-                if m.is_dir() { total += dir_bytes(&e.path()); } else { total += m.len(); }
-            }
-        }
-    }
-    total
-}
 fn copy_tree(src: &PathBuf, dst: &PathBuf, overwrite: bool) {
     let _ = fs::create_dir_all(dst);
     if let Ok(rd) = fs::read_dir(src) {
@@ -82,86 +71,221 @@ fn copy_tree(src: &PathBuf, dst: &PathBuf, overwrite: bool) {
         }
     }
 }
-fn state_accounts(dir: &PathBuf) -> usize {
-    fs::read_to_string(dir.join("data").join("state.json")).ok()
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .and_then(|v| v.get("accounts").and_then(|a| a.as_array()).map(|a| a.len()))
-        .unwrap_or(0)
-}
 fn looks_like_home(dir: &PathBuf) -> bool {
     dir.join("data").join("state.json").exists() || dir.join("profiles").is_dir()
 }
-// One-time migration from every place older builds may have put data:
-// beside the old exe, %LOCALAPPDATA%\<old product name> (NSIS default),
-// the old not-writable fallback, and E:\muse\* siblings. Picks the richest
-// candidate; replaces a fresh/empty canonical home (backing it up first),
-// otherwise only fills in missing account profile dirs. Never deletes the
-// source, so a wrong pick is recoverable by hand.
-fn migrate_legacy() {
-    let home = base_dir();
-    let marker = home.join("data").join(".migrated-v2");
-    if marker.exists() { return; }
-    let mut candidates: Vec<PathBuf> = vec![exe_dir()];
-    for var in ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"] {
+// ---- Incremental legacy-profile backfill (v0.4.5) ----
+// v0.4.1 migration picked ONE richest legacy home, copied it once, then a
+// .migrated-v2 marker blocked every later run. connor's accounts were split
+// across several old install dirs (each build opened/logged-in different
+// accounts), so the main account came back but the sub-accounts did not;
+// empty profile skeletons created by clicking an account in the fresh
+// install also blocked the old fill-missing branch (dst dir existed).
+// Now EVERY startup scans ALL legacy homes and backfills per account:
+// missing profile dir, or a skeleton (no Cookies, or legacy profile >4x
+// the current one) gets the legacy profile; a profile that already holds
+// a real login is never overwritten. Legacy accounts whose id differs
+// from the current state (random slug ids vs seeded ids) are remapped by
+// account name, or appended to state so their profile stays reachable.
+// Never deletes the source; overwritten skeletons are backed up first.
+fn dir_bytes_capped(dir: &PathBuf, cap: u64) -> u64 {
+    let mut total = 0u64;
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.flatten() {
+            if total > cap { return total; }
+            if let Ok(m) = e.metadata() {
+                if m.is_dir() { total += dir_bytes_capped(&e.path(), cap); }
+                else { total += m.len(); }
+            }
+        }
+    }
+    total
+}
+fn has_cookies(dir: &PathBuf) -> bool {
+    // WebView2/Chromium login cookies live in .../Default/Network/Cookies
+    // (older layouts: Default/Cookies). Skip cache trees: they never hold
+    // Cookies and walking them every startup is wasteful.
+    let rd = match fs::read_dir(dir) { Ok(r) => r, Err(_) => return false };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_lowercase();
+        if let Ok(m) = e.metadata() {
+            if m.is_dir() {
+                if ["cache", "code cache", "gpucache", "dawncache", "shadercache",
+                    "blob_storage", "crashpad"].contains(&name.as_str()) { continue; }
+                if has_cookies(&e.path()) { return true; }
+            } else if name == "cookies" && m.len() > 0 {
+                return true;
+            }
+        }
+    }
+    false
+}
+// Pure decision (mirrored + simulated in tests/release-gate.mjs):
+// copy the legacy profile only when the current one is missing or is an
+// empty skeleton next to a real legacy login. Never overwrite a login.
+fn profile_needs_fill(src_bytes: u64, src_cookies: bool,
+                      dst_exists: bool, dst_bytes: u64, dst_cookies: bool) -> bool {
+    if src_bytes == 0 { return false; }
+    if !dst_exists { return true; }
+    if src_cookies && !dst_cookies { return true; }
+    src_cookies && dst_cookies
+        && src_bytes > 5 * 1024 * 1024
+        && src_bytes > dst_bytes.saturating_mul(4)
+}
+fn read_state_value(dir: &PathBuf) -> Option<serde_json::Value> {
+    fs::read_to_string(dir.join("data").join("state.json")).ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+}
+fn legacy_candidates(home: &PathBuf) -> Vec<PathBuf> {
+    let mut candidates: Vec<PathBuf> = vec![exe_dir(), home.join("backup-pre-migrate")];
+    let mut scan = |root: &PathBuf, out: &mut Vec<PathBuf>| {
+        // depth 1 + 2: old installs nest (E:\muse\<proj>\<proj>\profiles)
+        if let Ok(rd) = fs::read_dir(root) {
+            for e in rd.flatten() {
+                if !e.path().is_dir() { continue; }
+                if looks_like_home(&e.path()) { out.push(e.path()); }
+                if let Ok(rd2) = fs::read_dir(e.path()) {
+                    for e2 in rd2.flatten() {
+                        if e2.path().is_dir() && looks_like_home(&e2.path()) {
+                            out.push(e2.path());
+                        }
+                    }
+                }
+            }
+        }
+    };
+    for var in ["LOCALAPPDATA", "APPDATA", "ProgramFiles", "ProgramFiles(x86)"] {
         if let Ok(root) = std::env::var(var) {
             candidates.push(PathBuf::from(&root).join("UnifiedAIControl"));
-            if let Ok(rd) = fs::read_dir(&root) {
-                for e in rd.flatten() {
-                    if e.path().is_dir() && looks_like_home(&e.path()) { candidates.push(e.path()); }
+            scan(&PathBuf::from(&root), &mut candidates);
+        }
+    }
+    scan(&PathBuf::from(r"E:\muse"), &mut candidates);
+    let norm = |p: &PathBuf| p.to_string_lossy().replace('/', "\\").to_lowercase();
+    let home_n = norm(home);
+    let mut seen = HashSet::new();
+    let mut out: Vec<PathBuf> = candidates.into_iter()
+        .filter(|c| norm(c) != home_n && seen.insert(norm(c)) && looks_like_home(c))
+        .collect();
+    // Richest first, so a real login lands before a skeleton from a
+    // poorer legacy home can claim the slot.
+    out.sort_by_key(|c| std::cmp::Reverse(
+        dir_bytes_capped(&c.join("profiles"), 512 * 1024 * 1024)));
+    out
+}
+fn migrate_legacy() {
+    let home = base_dir();
+    let _ = fs::create_dir_all(home.join("data"));
+    let _ = fs::create_dir_all(home.join("profiles"));
+    let candidates = legacy_candidates(&home);
+    if candidates.is_empty() { return; }
+    // Current state; if the canonical home has none yet, seed it from the
+    // richest legacy state (state+vault), profiles still backfill below.
+    let mut home_state = read_state_value(&home);
+    if home_state.is_none() {
+        for src in &candidates {
+            if let Some(v) = read_state_value(src) {
+                home_state = Some(v);
+                break;
+            }
+        }
+    }
+    let mut state = home_state.unwrap_or_else(|| serde_json::json!({ "accounts": [] }));
+    if !state.get("accounts").map(|a| a.is_array()).unwrap_or(false) {
+        state["accounts"] = serde_json::json!([]);
+    }
+    let mut state_dirty = !home.join("data").join("state.json").exists();
+    let mut log: Vec<String> = Vec::new();
+    let cap = 512 * 1024 * 1024u64;
+    for src in &candidates {
+        // Vault: only fill when missing, never overwrite current passwords.
+        let vault_src = src.join("data").join("vault.json");
+        let vault_dst = home.join("data").join("vault.json");
+        if vault_src.exists() && !vault_dst.exists() {
+            let _ = fs::copy(&vault_src, &vault_dst);
+            log.push(format!("vault from {}", src.to_string_lossy()));
+        }
+        let legacy_accounts: Vec<serde_json::Value> = read_state_value(src)
+            .and_then(|v| v.get("accounts").and_then(|a| a.as_array()).cloned())
+            .unwrap_or_default();
+        let mut handled: HashSet<String> = HashSet::new();
+        for acct in &legacy_accounts {
+            let (Some(id), Some(name)) = (
+                acct.get("id").and_then(|v| v.as_str()),
+                acct.get("name").and_then(|v| v.as_str()),
+            ) else { continue };
+            handled.insert(safe_id(id));
+            // Resolve target id in current state: same id, else same
+            // account name (slug-id drift), else append the legacy
+            // account so its login stays reachable in the rail.
+            let accounts = state["accounts"].as_array().cloned().unwrap_or_default();
+            let target = if accounts.iter().any(|a| a.get("id").and_then(|v| v.as_str()) == Some(id)) {
+                id.to_string()
+            } else if let Some(a) = accounts.iter().find(|a|
+                a.get("name").and_then(|v| v.as_str()) == Some(name)) {
+                a.get("id").and_then(|v| v.as_str()).unwrap_or(id).to_string()
+            } else {
+                state["accounts"].as_array_mut().unwrap().push(acct.clone());
+                state_dirty = true;
+                log.push(format!("account {} ({}) appended from {}", name, id, src.to_string_lossy()));
+                id.to_string()
+            };
+            let src_profile = src.join("profiles").join(safe_id(id));
+            if !src_profile.is_dir() { continue; }
+            let dst_profile = home.join("profiles").join(safe_id(&target));
+            let needs = profile_needs_fill(
+                dir_bytes_capped(&src_profile, cap), has_cookies(&src_profile),
+                dst_profile.is_dir(), dir_bytes_capped(&dst_profile, cap),
+                has_cookies(&dst_profile));
+            if needs {
+                if dst_profile.is_dir() {
+                    // Back up the skeleton being replaced (first time only).
+                    let backup = home.join("backup-pre-migrate")
+                        .join(format!("profiles-{}", safe_id(&target)));
+                    if !backup.exists() { copy_tree(&dst_profile, &backup, false); }
+                }
+                copy_tree(&src_profile, &dst_profile, true);
+                log.push(format!("profile {} <- {} ({})", target,
+                                 src.to_string_lossy(), id));
+            }
+        }
+        // Orphan profile dirs (no matching account in that legacy state):
+        // backfill by directory name under the same no-overwrite rule, but
+        // only when the dir name matches a current account id, so an
+        // unrelated app's profiles/ folder is never copied in.
+        let home_ids: HashSet<String> = state["accounts"].as_array()
+            .map(|arr| arr.iter()
+                .filter_map(|a| a.get("id").and_then(|v| v.as_str()).map(safe_id))
+                .collect())
+            .unwrap_or_default();
+        if let Ok(rd) = fs::read_dir(src.join("profiles")) {
+            for e in rd.flatten() {
+                if !e.path().is_dir() { continue; }
+                let dir_name = e.file_name().to_string_lossy().to_string();
+                if handled.contains(&dir_name) || !home_ids.contains(&dir_name) { continue; }
+                let dst_profile = home.join("profiles").join(&dir_name);
+                let needs = profile_needs_fill(
+                    dir_bytes_capped(&e.path(), cap), has_cookies(&e.path()),
+                    dst_profile.is_dir(), dir_bytes_capped(&dst_profile, cap),
+                    has_cookies(&dst_profile));
+                if needs {
+                    copy_tree(&e.path(), &dst_profile, true);
+                    log.push(format!("orphan profile {} <- {}", dir_name,
+                                     src.to_string_lossy()));
                 }
             }
         }
     }
-    if let Ok(rd) = fs::read_dir(r"E:\muse") {
-        for e in rd.flatten() {
-            if e.path().is_dir() && looks_like_home(&e.path()) { candidates.push(e.path()); }
+    if state_dirty {
+        if let Ok(text) = serde_json::to_string_pretty(&state) {
+            let _ = fs::write(home.join("data").join("state.json"), text);
         }
     }
-    let norm = |p: &PathBuf| p.to_string_lossy().replace('/', "\\").to_lowercase();
-    let home_n = norm(&home);
-    let mut seen = HashSet::new();
-    let best = candidates.into_iter()
-        .filter(|c| norm(c) != home_n && seen.insert(norm(c)) && looks_like_home(c))
-        .max_by_key(|c| (dir_bytes(&c.join("profiles")), state_accounts(c)));
-    let Some(src) = best else { return };
-    let src_profiles = dir_bytes(&src.join("profiles"));
-    if src_profiles == 0 && state_accounts(&src) == 0 { return; }
-    let home_profiles = dir_bytes(&home.join("profiles"));
-    let richer = src_profiles > home_profiles
-        && (state_accounts(&src) >= state_accounts(&home)
-            || !home.join("data").join("state.json").exists());
-    let _ = fs::create_dir_all(home.join("data"));
-    if richer {
-        // Back up whatever the fresh install created, then take the old
-        // data wholesale (state + vault + profiles incl. login cookies).
-        let backup = home.join("backup-pre-migrate");
-        if home.join("profiles").is_dir() {
-            copy_tree(&home.join("profiles"), &backup.join("profiles"), false);
-        }
-        if home.join("data").join("state.json").exists() {
-            let _ = fs::create_dir_all(backup.join("data"));
-            let _ = fs::copy(home.join("data").join("state.json"),
-                             backup.join("data").join("state.json"));
-        }
-        for f in ["state.json", "vault.json"] {
-            let from = src.join("data").join(f);
-            if from.exists() { let _ = fs::copy(&from, home.join("data").join(f)); }
-        }
-        copy_tree(&src.join("profiles"), &home.join("profiles"), true);
-    } else {
-        // Canonical home is the real one: only fill missing pieces.
-        if !home.join("data").join("state.json").exists() {
-            let from = src.join("data").join("state.json");
-            if from.exists() { let _ = fs::copy(&from, home.join("data").join("state.json")); }
-        }
-        if let Ok(rd) = fs::read_dir(src.join("profiles")) {
-            for e in rd.flatten() {
-                let dst = home.join("profiles").join(e.file_name());
-                if e.path().is_dir() && !dst.exists() { copy_tree(&e.path(), &dst, false); }
-            }
-        }
-    }
-    let _ = fs::write(&marker, format!("migrated from {}", src.to_string_lossy()));
+    // Log, not a gate: incremental backfill runs every startup (idempotent
+    // once every profile holds its login), so accounts split across old
+    // dirs keep recovering instead of one marker freezing a partial copy.
+    let _ = fs::write(home.join("data").join(".migrated-v3"),
+                      log.join("\n"));
 }
 #[tauri::command]
 fn data_home() -> String {

@@ -73,37 +73,69 @@ check("sanitize(Chinese installer) == GitHub asset name",
   sanitize("%E5%B1%B1%E6%B0%B4%E7%9B%B8%E9%80%A2%E8%B0%83%E5%BA%A6%E5%8F%B0_0.4.1_x64-setup.exe")
     === "_0.4.1_x64-setup.exe");
 
-// ---- 4. Data migration safeguards (login-loss incident) ----
+// ---- 4. Data migration safeguards (login-loss incidents) ----
 check("data home fixed outside install dir",
   mainRs.includes(String.raw`E:\muse\shanshui-dispatch`) && mainRs.includes("ShanshuiDispatch"));
 for (const [name, needle] of [
   ["migration scans LOCALAPPDATA siblings", "LOCALAPPDATA"],
   ["migration scans E:\\muse siblings", String.raw`E:\muse`],
-  ["migration copies profiles wholesale", 'copy_tree(&src.join("profiles")'],
-  ["migration copies state+vault", '"state.json", "vault.json"'],
-  ["migration backs up fresh home first", "backup-pre-migrate"],
-  ["migration one-time marker", ".migrated-v2"],
+  ["migration scans ALL legacy homes (not one richest)", "legacy_candidates"],
+  ["migration backfills per account every startup", ".migrated-v3"],
+  ["migration has no one-time early-return marker",
+    "if marker.exists() { return; }"],
+  ["migration remaps slug-id drift by account name", "slug-id drift"],
+  ["migration backs up skeleton before replacing", "backup-pre-migrate"],
   ["migration never deletes source", "Never deletes the"],
-]) check(name, mainRs.includes(needle));
+]) check(name, name.includes("no one-time")
+    ? !mainRs.includes(needle) : mainRs.includes(needle));
 
-// Migration decision simulation (mirrors migrate_legacy richer/else branches).
-function migrateDecision(home, src) {
-  if (!src || (src.profilesBytes === 0 && src.accounts === 0)) return "none";
-  const richer = src.profilesBytes > home.profilesBytes
-    && (src.accounts >= home.accounts || !home.hasState);
-  return richer ? "wholesale+backup" : "fill-missing-only";
+// Incremental backfill decision simulation (mirrors profile_needs_fill):
+// copy legacy profile only when current is missing or an empty skeleton;
+// never overwrite a profile that already holds a real login.
+const MB = 1024 * 1024;
+function needsFill(srcBytes, srcCookies, dstExists, dstBytes, dstCookies) {
+  if (srcBytes === 0) return false;
+  if (!dstExists) return true;
+  if (srcCookies && !dstCookies) return true;
+  return srcCookies && dstCookies && srcBytes > 5 * MB && srcBytes > dstBytes * 4;
 }
-check("migration sim: fresh empty home + rich legacy -> wholesale+backup",
-  migrateDecision({ profilesBytes: 0, accounts: 0, hasState: true },
-                  { profilesBytes: 5000, accounts: 6 }) === "wholesale+backup");
-check("migration sim: rich home + poorer legacy -> fill missing only",
-  migrateDecision({ profilesBytes: 9000, accounts: 6, hasState: true },
-                  { profilesBytes: 5000, accounts: 6 }) === "fill-missing-only");
-check("migration sim: empty legacy -> none",
-  migrateDecision({ profilesBytes: 0, accounts: 0, hasState: false },
-                  { profilesBytes: 0, accounts: 0 }) === "none");
-check("migration sim: no legacy -> none",
-  migrateDecision({ profilesBytes: 10, accounts: 1, hasState: true }, null) === "none");
+check("backfill sim: missing dst -> copy",
+  needsFill(40 * MB, true, false, 0, false) === true);
+check("backfill sim: skeleton dst (no cookies) -> copy",
+  needsFill(40 * MB, true, true, 1 * MB, false) === true);
+check("backfill sim: clicked-login-page skeleton (cookies, tiny) -> copy",
+  needsFill(40 * MB, true, true, 2 * MB, true) === true);
+check("backfill sim: real login in dst -> never overwrite",
+  needsFill(40 * MB, true, true, 30 * MB, true) === false);
+check("backfill sim: re-logged dst comparable size -> keep",
+  needsFill(40 * MB, true, true, 15 * MB, true) === false);
+check("backfill sim: empty legacy -> none",
+  needsFill(0, false, false, 0, false) === false);
+check("backfill sim: legacy without cookies vs dst login -> keep",
+  needsFill(40 * MB, false, true, 2 * MB, true) === false);
+// Split-accounts scenario (connor v0.4.4): main in legacy A already home,
+// sub-accounts only in legacy B; per-account scan of ALL homes recovers
+// them, where the old one-richest-home pick dropped B entirely.
+function backfillAll(home, legacies) {
+  const out = { ...home };
+  for (const legacy of legacies)
+    for (const [id, prof] of Object.entries(legacy)) {
+      const dst = out[id];
+      if (needsFill(prof.bytes, prof.cookies, !!dst, dst?.bytes ?? 0, dst?.cookies ?? false))
+        out[id] = prof;
+    }
+  return out;
+}
+const recovered = backfillAll(
+  { main: { bytes: 30 * MB, cookies: true },
+    hu: { bytes: 1 * MB, cookies: false },
+    gao: { bytes: 2 * MB, cookies: true } },
+  [{ main: { bytes: 32 * MB, cookies: true } },
+   { hu: { bytes: 25 * MB, cookies: true },
+     gao: { bytes: 28 * MB, cookies: true } }]);
+check("backfill sim: split legacy homes recover sub-accounts, keep main",
+  recovered.hu.bytes === 25 * MB && recovered.gao.bytes === 28 * MB
+  && recovered.main.bytes === 30 * MB);
 
 // ---- 5. Optional live update-chain check (--online) ----
 if (process.argv.includes("--online")) {
