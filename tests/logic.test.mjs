@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, isHttpUrl, clampQuota, normalizeState, localDateStr, quotaLevel } from "../src/logic.js";
+import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, isHttpUrl, clampQuota, normalizeState, localDateStr, quotaLevel, encryptBackup, decryptBackup } from "../src/logic.js";
 const acc = defaultAccounts();
 let n = 0; const ok = (name, fn) => { fn(); n++; console.log("PASS", name); };
 ok("video routes to muse sub accounts first", () => {
@@ -187,4 +187,14 @@ ok("sidebar collapsed state persists in normalizeState", () => {
   assert.equal(s1.ui.leftCollapsed, true); assert.equal(s1.ui.rightCollapsed, false);
   assert.equal(normalizeState("{}").ui.leftCollapsed, false);
 });
+{
+  const plain = new TextEncoder().encode("profiles-backup-test");
+  const enc = await encryptBackup(plain, "password123");
+  assert.ok(!enc.includes("profiles-backup-test"));
+  const dec = await decryptBackup(enc, "password123");
+  assert.equal(new TextDecoder().decode(dec), "profiles-backup-test");
+  await assert.rejects(() => decryptBackup(enc, "wrong-password"));
+  await assert.rejects(() => encryptBackup(plain, "short"));
+  n++; console.log("PASS encrypted backup roundtrip + wrong password rejected");
+}
 console.log("ALL TESTS PASS", n);

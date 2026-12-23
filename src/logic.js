@@ -235,3 +235,33 @@ export function compareVersion(a, b) {
   }
   return 0;
 }
+
+// ---- encrypted backup package (AES-GCM + PBKDF2, user password) ----
+// Used for manual, encrypted transfer of account config/login profiles.
+// Never plaintext, never auto-uploaded, no relay sync.
+const b64enc = buf => { let s = ""; const b = new Uint8Array(buf);
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return btoa(s); };
+const b64dec = str => { const s = atob(str); const b = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return b; };
+async function backupKey(password, salt) {
+  const km = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: 210000, hash: "SHA-256" },
+    km, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+export async function encryptBackup(bytes, password) {
+  if (!password || password.length < 8) throw new Error("备份密码至少8位");
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await backupKey(password, salt);
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, bytes);
+  return JSON.stringify({ magic: "SSXF-BACKUP-1", salt: b64enc(salt), iv: b64enc(iv), data: b64enc(ct) });
+}
+export async function decryptBackup(text, password) {
+  const j = JSON.parse(text);
+  if (j.magic !== "SSXF-BACKUP-1") throw new Error("不是山水相逢加密备份包");
+  const key = await backupKey(password, b64dec(j.salt));
+  const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64dec(j.iv) }, key, b64dec(j.data));
+  return new Uint8Array(pt);
+}
+export { b64enc as bytesToB64, b64dec as b64ToBytes };

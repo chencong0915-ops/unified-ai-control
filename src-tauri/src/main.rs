@@ -2,8 +2,12 @@
 // 山水相逢调度台 (Shanshui Dispatch) - Tauri 2 shell.
 // One window, left account rail + right dispatch panel in the main webview,
 // each account page is a child webview with its OWN data directory
-// (physical isolation, login state stays local, never read/exported/synced).
-// No cookie import/export, no relay, no auto-send, no proxy, no injection.
+// (physical isolation, login state stays local).
+// Safety shape (2026-12-23): passwords only in a local DPAPI vault (never
+// plaintext on disk/UI); cookie/profile transfer only as a user-password
+// encrypted backup package moved by hand (no plaintext, no auto-upload,
+// no relay sync); quota via screenshot OCR + API (no script injection,
+// no cookie reading); no auto-send/auto-approve, no proxy.
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
@@ -314,6 +318,141 @@ fn install_update(url: String, sha256: String) -> Result<(), String> {
     std::process::exit(0);
 }
 
+// ---- local vault (DPAPI) + encrypted backup package (2026-12-23) ----
+// Vault: secrets encrypted with Windows DPAPI (current user) via PowerShell
+// SecureString; only ciphertext in data/vault.json, UI never shows plaintext
+// (copy-to-clipboard only). Secret passes via env var, not command line.
+fn vault_file() -> PathBuf {
+    let d = base_dir().join("data");
+    let _ = fs::create_dir_all(&d);
+    d.join("vault.json")
+}
+fn vault_read() -> serde_json::Map<String, serde_json::Value> {
+    fs::read_to_string(vault_file()).ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+}
+fn dpapi(encrypt: bool, value: &str) -> Result<String, String> {
+    let script = if encrypt {
+        "$s=ConvertTo-SecureString $env:UAC_VAULT_VALUE -AsPlainText -Force; ConvertFrom-SecureString $s"
+    } else {
+        "$s=ConvertTo-SecureString $env:UAC_VAULT_VALUE; $b=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($s); [Runtime.InteropServices.Marshal]::PtrToStringBSTR($b)"
+    };
+    let mut cmd = Command::new("powershell");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env("UAC_VAULT_VALUE", value);
+    let out = run_out(cmd, None)?;
+    let v = out.trim().to_string();
+    if v.is_empty() { return Err("vault crypto failed".to_string()); }
+    Ok(v)
+}
+#[tauri::command]
+fn vault_set(label: String, secret: String) -> Result<(), String> {
+    let label = label.trim().to_string();
+    if label.is_empty() || secret.is_empty() { return Err("label/secret empty".to_string()); }
+    let mut map = vault_read();
+    map.insert(label, serde_json::Value::String(dpapi(true, &secret)?));
+    fs::write(vault_file(), serde_json::Value::Object(map).to_string()).map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn vault_list() -> Result<Vec<String>, String> {
+    let mut labels: Vec<String> = vault_read().keys().cloned().collect();
+    labels.sort();
+    Ok(labels)
+}
+#[tauri::command]
+fn vault_get(label: String) -> Result<String, String> {
+    let enc = vault_read().get(&label).and_then(|v| v.as_str())
+        .ok_or("vault entry not found")?.to_string();
+    dpapi(false, &enc)
+}
+#[tauri::command]
+fn vault_delete(label: String) -> Result<(), String> {
+    let mut map = vault_read();
+    map.remove(&label);
+    fs::write(vault_file(), serde_json::Value::Object(map).to_string()).map_err(|e| e.to_string())
+}
+// Backup archive: zip profiles (minus caches) + data/state.json, returned as
+// base64; the frontend encrypts it with the user's password (AES-GCM)
+// before saving the .ssbak file. Restore reverses it. Manual move only:
+// nothing is uploaded or relay-synced by the app.
+fn b64_encode(data: &[u8]) -> String {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in data.chunks(3) {
+        let n = ((c[0] as u32) << 16) | ((*c.get(1).unwrap_or(&0) as u32) << 8) | (*c.get(2).unwrap_or(&0) as u32);
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+fn b64_decode(s: &str) -> Result<Vec<u8>, String> {
+    let mut vals = Vec::new();
+    for ch in s.chars().filter(|c| !c.is_whitespace()) {
+        if ch == '=' { break; }
+        let v = match ch {
+            'A'..='Z' => ch as u8 - b'A', 'a'..='z' => ch as u8 - b'a' + 26,
+            '0'..='9' => ch as u8 - b'0' + 52, '+' => 62, '/' => 63,
+            _ => return Err("bad base64".to_string()),
+        };
+        vals.push(v);
+    }
+    let mut out = Vec::new();
+    for c in vals.chunks(4) {
+        if c.len() < 2 { break; }
+        out.push((c[0] << 2) | (c[1] >> 4));
+        if c.len() > 2 { out.push(((c[1] & 15) << 4) | (c[2] >> 2)); }
+        if c.len() > 3 { out.push(((c[2] & 3) << 6) | c[3]); }
+    }
+    Ok(out)
+}
+#[tauri::command]
+fn backup_archive() -> Result<String, String> {
+    let base = base_dir();
+    let staging = std::env::temp_dir().join("ssxf-backup-staging");
+    let zip = std::env::temp_dir().join("ssxf-backup.zip");
+    let script = format!(
+        "$ErrorActionPreference='Stop'; if(Test-Path '{st}'){{Remove-Item '{st}' -Recurse -Force}}; \
+         New-Item -ItemType Directory -Force -Path '{st}\\profiles','{st}\\data' | Out-Null; \
+         if(Test-Path '{base}\\profiles'){{ robocopy '{base}\\profiles' '{st}\\profiles' /E /XD Cache 'Code Cache' GPUCache DawnCache ShaderCache /NFL /NDL /NJH /NJS | Out-Null }}; \
+         if(Test-Path '{base}\\data\\state.json'){{ Copy-Item '{base}\\data\\state.json' '{st}\\data\\state.json' }}; \
+         if(Test-Path '{zip}'){{Remove-Item '{zip}' -Force}}; \
+         Compress-Archive -Path '{st}\\*' -DestinationPath '{zip}'; \
+         Remove-Item '{st}' -Recurse -Force",
+        st = staging.to_string_lossy(), base = base.to_string_lossy(), zip = zip.to_string_lossy());
+    let mut cmd = Command::new("powershell");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+    run_out(cmd, None)?;
+    let bytes = fs::read(&zip).map_err(|e| e.to_string())?;
+    let _ = fs::remove_file(&zip);
+    if bytes.len() > 200 * 1024 * 1024 { return Err("backup too large (>200MB), clear caches first".to_string()); }
+    Ok(b64_encode(&bytes))
+}
+#[tauri::command]
+fn restore_archive(b64: String) -> Result<(), String> {
+    let bytes = b64_decode(&b64)?;
+    let base = base_dir();
+    let zip = std::env::temp_dir().join("ssxf-restore.zip");
+    let staging = std::env::temp_dir().join("ssxf-restore-staging");
+    fs::write(&zip, &bytes).map_err(|e| e.to_string())?;
+    let script = format!(
+        "$ErrorActionPreference='Stop'; if(Test-Path '{st}'){{Remove-Item '{st}' -Recurse -Force}}; \
+         Expand-Archive -Path '{zip}' -DestinationPath '{st}'; \
+         if(-not (Test-Path '{st}\\profiles')){{ throw 'backup missing profiles' }}; \
+         robocopy '{st}\\profiles' '{base}\\profiles' /E /NFL /NDL /NJH /NJS | Out-Null; \
+         if(Test-Path '{st}\\data\\state.json'){{ New-Item -ItemType Directory -Force -Path '{base}\\data' | Out-Null; Copy-Item '{st}\\data\\state.json' '{base}\\data\\state.json' -Force }}; \
+         Remove-Item '{st}' -Recurse -Force; Remove-Item '{zip}' -Force",
+        st = staging.to_string_lossy(), base = base.to_string_lossy(), zip = zip.to_string_lossy());
+    let mut cmd = Command::new("powershell");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+    run_out(cmd, None)?;
+    Ok(())
+}
+
+
 fn main() {
     tauri::Builder::default()
         .manage(Opened(Mutex::new(HashSet::new())))
@@ -329,7 +468,13 @@ fn main() {
             capture_region,
             fetch_api_quota,
             check_update,
-            install_update
+            install_update,
+            vault_set,
+            vault_list,
+            vault_get,
+            vault_delete,
+            backup_archive,
+            restore_archive
         ])
         .run(tauri::generate_context!())
         .expect("error while running unified-ai-control");
