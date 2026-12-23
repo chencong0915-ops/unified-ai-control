@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-// Unified AI Control - Tauri 2 shell.
+// 山水相逢调度台 (Shanshui Dispatch) - Tauri 2 shell.
 // One window, left account rail + right dispatch panel in the main webview,
 // each account page is a child webview with its OWN data directory
 // (physical isolation, login state stays local, never read/exported/synced).
@@ -293,7 +293,7 @@ fn install_update(url: String, sha256: String) -> Result<(), String> {
     }
     let want: String = sha256.chars().filter(|c| c.is_ascii_hexdigit()).collect::<String>().to_lowercase();
     if want.len() != 64 { return Err("bad sha256".to_string()); }
-    let dest = std::env::temp_dir().join("UnifiedAIControl-update.exe");
+    let dest = std::env::temp_dir().join("shanshui-dispatch-update.exe");
     let dest_s = dest.to_string_lossy().to_string();
     let mut cmd = Command::new("curl");
     cmd.args(["-sL", "--fail", "--max-time", "600", "-o", &dest_s, &url]);

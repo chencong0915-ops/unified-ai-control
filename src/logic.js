@@ -14,7 +14,7 @@ export const PLATFORMS = [
 export const CAPABILITIES = ["生视频", "生图", "审查", "代码", "写文", "主控"];
 // Preferred platform order per capability (commander routing).
 export const ROUTE_PREF = {
-  "生视频": ["libtv", "keling", "jimeng", "doubao", "muse"],
+  "生视频": ["muse", "libtv", "keling", "jimeng", "doubao"],
   "生图": ["muse", "chatgpt"],
   "审查": ["chatgpt", "muse"],
   "代码": ["codex", "antigravity"],
@@ -23,8 +23,9 @@ export const ROUTE_PREF = {
 export function defaultAccounts() {
   return [
     { id: "muse-main", platform: "muse", name: "Muse主控", capability: "主控", status: "available", quota: 100, quotaAt: "", pinned: true, url: "https://muse.ai/" },
-    { id: "muse-video-1", platform: "muse", name: "Muse视频号", capability: "生视频", status: "available", quota: 72, quotaAt: "", pinned: false, url: "https://muse.ai/" },
-    { id: "muse-image-1", platform: "muse", name: "Muse生图号", capability: "生图", status: "available", quota: 58, quotaAt: "", pinned: false, url: "https://muse.ai/" },
+    { id: "muse-hu-zhenghan", platform: "muse", name: "胡政翰", capability: "生视频", status: "available", quota: 100, quotaAt: "", pinned: false, url: "https://muse.ai/" },
+    { id: "muse-hu-yijun", platform: "muse", name: "胡怡君", capability: "生视频", status: "available", quota: 100, quotaAt: "", pinned: false, url: "https://muse.ai/" },
+    { id: "muse-gao-zhenghan", platform: "muse", name: "高政翰", capability: "生视频", status: "available", quota: 100, quotaAt: "", pinned: false, url: "https://muse.ai/" },
     { id: "chatgpt-review-1", platform: "chatgpt", name: "ChatGPT", capability: "审查", status: "available", quota: 86, quotaAt: "", pinned: false, url: "https://chatgpt.com/" },
     { id: "doubao-video-1", platform: "doubao", name: "豆包", capability: "生视频", status: "busy", quota: 30, quotaAt: "", pinned: false, url: "https://www.doubao.com/chat/" },
     { id: "workbuddy-1", platform: "workbuddy", name: "WorkBuddy", capability: "写文", status: "available", quota: 64, quotaAt: "", pinned: false, url: "" },
@@ -33,17 +34,37 @@ export function defaultAccounts() {
 }
 // Route: capability match, never the master account, skip offline/quota-empty,
 // prefer platform order, then higher remaining quota. Busy accounts are last resort.
-export function routeAccount(accounts, capability) {
+export function routeAccount(accounts, capability, tasks = []) {
   const pref = ROUTE_PREF[capability] || [];
-  const pool = accounts.filter(a =>
-    a.capability === capability && a.id !== "muse-main" &&
-    a.status !== "offline" && a.status !== "quota_empty" && ((a.quota ?? 100) > 0 || (a.quotaValue ?? 0) > 0));
+  const usable = a => a.id !== "muse-main" && a.status !== "offline" &&
+    a.status !== "quota_empty" && ((a.quota ?? 100) > 0 || (a.quotaValue ?? 0) > 0);
+  let pool = accounts.filter(a => a.capability === capability && usable(a));
+  // Fallback: image/writing/review go to whichever sub account is idle
+  // (three Muse sub accounts are video-first, but cover other work when free).
+  if (!pool.length && ["生图", "写文", "审查"].includes(capability))
+    pool = accounts.filter(a => a.platform === "muse" && usable(a));
   if (!pool.length) return null;
+  const running = id => (tasks || []).filter(t => t.accountId === id &&
+    (t.status === "running" || t.status === "queued")).length;
   const score = a => {
     const pi = pref.indexOf(a.platform);
-    return (a.status === "busy" ? 1000 : 0) + (pi < 0 ? 100 : pi * 10) - (a.quota ?? 100) / 100;
+    // busy last; then fewest running tasks (round-robin across sub accounts);
+    // then platform preference; then higher remaining quota.
+    return (a.status === "busy" ? 10000 : 0) + running(a.id) * 100 +
+      (pi < 0 ? 50 : pi * 10) - (a.quota ?? 100) / 100;
   };
   return [...pool].sort((x, y) => score(x) - score(y))[0];
+}
+// Quota traffic light for the account list + low-quota warning.
+// level: ok | low | empty | unknown ; stale = not grabbed in 2h.
+export function quotaLevel(a, now = Date.now()) {
+  const stale = !a.quotaAt || (now - new Date(a.quotaAt).getTime() > 2 * 3600 * 1000);
+  if (a.status === "quota_empty" || a.quotaValue === 0) return { level: "empty", stale };
+  if (a.quotaValue != null && a.quotaUnit === "points")
+    return { level: a.quotaValue <= 100 ? "low" : "ok", stale };
+  if (a.quota == null) return { level: "unknown", stale };
+  if (a.quota <= 0) return { level: "empty", stale };
+  return { level: a.quota <= 20 ? "low" : "ok", stale };
 }
 export function buildHandoff({ task, capability, accountName, constraints, evidence, acceptance }) {
   return [
@@ -52,7 +73,7 @@ export function buildHandoff({ task, capability, accountName, constraints, evide
     "",
     "任务: " + (task || ""),
     "能力: " + (capability || "") + "  执行账号: " + (accountName || ""),
-    "约束: " + (constraints || "遵循主号全部内容:记忆、规矩、知识库、项目状态、判断标准以主号为准。"),
+    "约束: " + (constraints || "遵循主号全部内容:记忆、规矩、知识库、项目状态、判断标准以主号为准。") + " 生成默认使用词元,不要使用免费额度。",
     "证据/材料: " + (evidence || "(见任务说明)"),
     "待决项: 无需你判断方向;材料不足直接说明缺什么,不要编造。",
     "验收标准: " + (acceptance || "产出回主号验收;不合格由主号改交接包重派。"),
@@ -112,11 +133,14 @@ export function normalizeState(raw, fallback) {
     if (a.quotaText === undefined) a.quotaText = "";
     if (a.quotaSource === undefined) a.quotaSource = "";
   }
+  for (const seed of defaultAccounts().filter(a => ["胡政翰", "胡怡君", "高政翰"].includes(a.name)))
+    if (!accounts.some(a => a.name === seed.name)) accounts.push(seed);
   const tasks = Array.isArray(s.tasks) ? s.tasks.filter(t => t && t.id && t.title) : [];
   const current = accounts.some(a => a.id === s.current) ? s.current
     : (accounts.find(a => a.id === "muse-main") || accounts[0]).id;
   return {
     accounts, platforms, tasks, current,
+    ui: { leftCollapsed: !!(s.ui && s.ui.leftCollapsed), rightCollapsed: !!(s.ui && s.ui.rightCollapsed) },
     queueDir: typeof s.queueDir === "string" && s.queueDir ? s.queueDir : base.queueDir,
   };
 }

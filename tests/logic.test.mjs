@@ -1,16 +1,19 @@
 import assert from "node:assert";
-import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, isHttpUrl, clampQuota, normalizeState, localDateStr } from "../src/logic.js";
+import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, isHttpUrl, clampQuota, normalizeState, localDateStr, quotaLevel } from "../src/logic.js";
 const acc = defaultAccounts();
 let n = 0; const ok = (name, fn) => { fn(); n++; console.log("PASS", name); };
-ok("video routes to doubao first (busy last resort still chosen if only busy video? muse-video available wins)", () => {
-  // doubao busy, muse-video-1 available -> available wins despite platform pref
-  assert.equal(routeAccount(acc, "生视频").id, "muse-video-1");
+ok("video routes to muse sub accounts first", () => {
+  assert.equal(routeAccount(acc, "生视频").id, "muse-hu-zhenghan");
 });
-ok("video routes to doubao when available", () => {
-  const a = defaultAccounts(); a.find(x => x.id === "doubao-video-1").status = "available";
-  assert.equal(routeAccount(a, "生视频").id, "doubao-video-1");
+ok("video round-robins across three sub accounts by running tasks", () => {
+  const tasks = [{ accountId: "muse-hu-zhenghan", status: "running" }];
+  assert.equal(routeAccount(acc, "生视频", tasks).id, "muse-hu-yijun");
+  tasks.push({ accountId: "muse-hu-yijun", status: "queued" });
+  assert.equal(routeAccount(acc, "生视频", tasks).id, "muse-gao-zhenghan");
 });
-ok("image routes to muse-image", () => assert.equal(routeAccount(acc, "生图").id, "muse-image-1"));
+ok("image falls back to idle muse sub account", () => {
+  assert.equal(routeAccount(acc, "生图").platform, "muse");
+});
 ok("review routes to chatgpt", () => assert.equal(routeAccount(acc, "审查").id, "chatgpt-review-1"));
 ok("code routes to codex", () => assert.equal(routeAccount(acc, "代码").id, "codex-local"));
 ok("writing routes to workbuddy", () => assert.equal(routeAccount(acc, "写文").id, "workbuddy-1"));
@@ -18,9 +21,9 @@ ok("master never takes orders", () => assert.equal(routeAccount(acc, "主控"), 
 ok("offline and quota-empty skipped", () => {
   const a = defaultAccounts();
   a.find(x => x.id === "chatgpt-review-1").status = "offline";
-  assert.equal(routeAccount(a, "审查"), null);
+  assert.equal(routeAccount(a, "审查").platform, "muse"); // fallback to idle sub account
   const b = defaultAccounts();
-  b.find(x => x.id === "muse-image-1").quota = 0;
+  for (const x of b.filter(x => x.platform === "muse" && x.id !== "muse-main")) x.quota = 0;
   assert.equal(routeAccount(b, "生图"), null);
 });
 ok("handoff carries master-brain rules", () => {
@@ -38,13 +41,14 @@ ok("today summary counts", () => {
 // ---- expanded white-box coverage ----
 ok("busy is last resort, not excluded", () => {
   const a = defaultAccounts();
-  a.find(x => x.id === "muse-video-1").status = "busy";
-  assert.equal(routeAccount(a, "生视频").id, "doubao-video-1"); // both busy -> platform pref
+  for (const x of a.filter(x => x.capability === "生视频" && x.id !== "doubao-video-1")) x.status = "busy";
+  a.find(x => x.id === "doubao-video-1").status = "available";
+  assert.equal(routeAccount(a, "生视频").id, "doubao-video-1"); // busy muse subs skipped
 });
 ok("quota_empty status skipped even with quota left", () => {
   const a = defaultAccounts();
   const d = a.find(x => x.id === "doubao-video-1"); d.status = "quota_empty"; d.quota = 90;
-  assert.equal(routeAccount(a, "生视频").id, "muse-video-1");
+  assert.equal(routeAccount(a, "生视频").id, "muse-hu-zhenghan");
 });
 ok("higher quota wins within same platform pref", () => {
   const a = defaultAccounts();
@@ -58,7 +62,7 @@ ok("unknown capability and empty pool return null", () => {
 ok("master excluded even if capability relabelled", () => {
   const a = defaultAccounts();
   a.find(x => x.id === "muse-main").capability = "生图";
-  a.find(x => x.id === "muse-image-1").status = "offline";
+  for (const x of a.filter(x => x.platform === "muse" && x.id !== "muse-main")) x.status = "offline";
   assert.equal(routeAccount(a, "生图"), null);
 });
 ok("handoff defaults and custom fields", () => {
@@ -99,7 +103,7 @@ ok("clampQuota bounds and empty keeps previous", () => {
 });
 ok("normalizeState repairs corrupt/old state", () => {
   const fb = { accounts: defaultAccounts(), tasks: [], platforms: PLATFORMS, queueDir: "Q", current: "muse-main" };
-  assert.equal(normalizeState("{broken json", fb).accounts.length, 7);
+  assert.equal(normalizeState("{broken json", fb).accounts.length, 8);
   assert.equal(normalizeState(null, fb).current, "muse-main");
   assert.equal(normalizeState({ accounts: "x", platforms: 1, tasks: {} }, fb).platforms.length, 10);
   const s = normalizeState({ accounts: defaultAccounts(), platforms: PLATFORMS, tasks: [{ id: "t1", title: "x" }, { bad: 1 }], current: "deleted-acct", queueDir: "" }, fb);
@@ -159,4 +163,28 @@ ok("quota defaults cover video platforms, old state gains new platforms", () => 
   assert.ok(old.accounts.every(a => a.quotaUrl !== undefined));
 });
 
+
+ok("quotaLevel traffic light + stale", () => {
+  const now = Date.parse("2026-12-23T12:00:00Z");
+  assert.equal(quotaLevel({ quota: 80, quotaAt: "2026-12-23T11:30:00Z" }, now).level, "ok");
+  assert.equal(quotaLevel({ quota: 15, quotaAt: "2026-12-23T11:30:00Z" }, now).level, "low");
+  assert.equal(quotaLevel({ quota: 0, quotaAt: "" }, now).level, "empty");
+  assert.equal(quotaLevel({ quotaValue: 50, quotaUnit: "points", quotaAt: "2026-12-23T11:00:00Z" }, now).level, "low");
+  assert.equal(quotaLevel({ quota: 80, quotaAt: "2026-12-23T08:00:00Z" }, now).stale, true);
+});
+ok("normalizeState seeds three sub accounts once", () => {
+  const old = JSON.stringify({ accounts: [{ id: "muse-main", name: "Muse主控", platform: "muse" }], tasks: [], platforms: [], current: "muse-main" });
+  const s1 = normalizeState(old);
+  assert.equal(s1.accounts.filter(a => ["胡政翰","胡怡君","高政翰"].includes(a.name)).length, 3);
+  const s2 = normalizeState(JSON.stringify(s1));
+  assert.equal(s2.accounts.filter(a => a.name === "胡政翰").length, 1);
+});
+ok("handoff says use tokens not free quota", () => {
+  assert.ok(buildHandoff({ task: "T" }).includes("默认使用词元"));
+});
+ok("sidebar collapsed state persists in normalizeState", () => {
+  const s1 = normalizeState(JSON.stringify({ accounts:[{id:"muse-main",name:"Muse主控"}], tasks:[], platforms:[], current:"muse-main", ui:{leftCollapsed:true,rightCollapsed:false} }));
+  assert.equal(s1.ui.leftCollapsed, true); assert.equal(s1.ui.rightCollapsed, false);
+  assert.equal(normalizeState("{}").ui.leftCollapsed, false);
+});
 console.log("ALL TESTS PASS", n);

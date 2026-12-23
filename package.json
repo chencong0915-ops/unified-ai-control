@@ -1,6 +1,6 @@
 {
-  "name": "unified-ai-control",
-  "version": "0.2.0",
+  "name": "shanshui-dispatch",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
