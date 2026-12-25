@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, isHttpUrl, clampQuota, normalizeState, localDateStr, quotaLevel, encryptBackup, decryptBackup, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, parseResultFiles, attachResults, healthIssues, classifyQuotaFailure, grabSummaryText, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, isLocalAccount, accountKind, localAccountLabel, isLocalAppPath, LOCAL_APP_HINTS, updateButtonLabel, identityLabel, identityStatusOf, verifyIdentity, markIdentityMismatch, swapAccountIdentity, renameAccountIdentity } from "../src/logic.js";
+import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, isHttpUrl, clampQuota, normalizeState, localDateStr, quotaLevel, encryptBackup, decryptBackup, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, parseResultFiles, attachResults, healthIssues, classifyQuotaFailure, grabSummaryText, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, isLocalAccount, accountKind, localAccountLabel, isLocalAppPath, LOCAL_APP_HINTS, updateButtonLabel, identityLabel, identityStatusOf, verifyIdentity, markIdentityMismatch, swapAccountIdentity, renameAccountIdentity, pickReviewer, validateDispatch, acceptanceItems, canCloseTask, buildReviewHandoff, parseReturnPack, reworkTask } from "../src/logic.js";
 const acc = defaultAccounts();
 let n = 0; const ok = (name, fn) => { fn(); n++; console.log("PASS", name); };
 ok("video routes to muse sub accounts first", () => {
@@ -416,6 +416,44 @@ ok("verify locks identity with date",()=>{
   verifyIdentity(a,"2026-12-25T08:00:00.000Z");
   assert.equal(a.identityStatus,"verified");
   assert.equal(identityLabel(a).text,"身份已核对 12-25");
+});
+ok("pipeline: reviewer != producer, chatgpt first, mismatch skipped",()=>{
+  const a=defaultAccounts();
+  const r=pickReviewer(a,"muse-hu-zhenghan");
+  assert.equal(r.id,"chatgpt-review-1"); assert.notEqual(r.id,"muse-hu-zhenghan");
+  markIdentityMismatch(a.find(x=>x.id==="chatgpt-review-1"));
+  assert.equal(pickReviewer(a,"muse-hu-zhenghan").platform,"muse");
+});
+ok("dispatch requires acceptance criteria",()=>{
+  assert.equal(validateDispatch({title:"x",acceptance:""}).ok,false);
+  assert.match(validateDispatch({title:"x",acceptance:" "}).error,/验收标准/);
+  assert.equal(validateDispatch({title:"x",acceptance:"5秒竖屏"}).ok,true);
+});
+ok("no acceptance, no close; checklist + evidence gate",()=>{
+  const t={status:"running",acceptance:"脸不漂;台词对"};
+  assert.equal(canCloseTask(t,[true,true],true).ok,false);
+  t.status="review";
+  assert.equal(canCloseTask(t,[true,false],true).ok,false);
+  assert.equal(canCloseTask(t,[true,true],false).ok,false);
+  assert.equal(canCloseTask(t,[true,true],true).ok,true);
+  assert.deepEqual(acceptanceItems(t),["脸不漂","台词对"]);
+});
+ok("review handoff + return pack four parts",()=>{
+  const t={title:"镜5",accountName:"胡政翰",reviewerName:"ChatGPT",acceptance:"脸不漂",result:"E:/out.mp4"};
+  const h=buildReviewHandoff(t);
+  assert.ok(h.includes("验收标准")&&h.includes("E:/out.mp4")&&h.includes("谁审")===false);
+  assert.deepEqual(parseReturnPack("产出:x 证据:y").missing,["未验证","待定"]);
+  assert.equal(parseReturnPack("产出 证据 未验证 待定").ok,true);
+});
+ok("rework keeps version history + opinion + reviewer",()=>{
+  const a=defaultAccounts();
+  const t={id:"t1",title:"镜5",capability:"生视频",accountId:"muse-hu-zhenghan",accountName:"胡政翰",
+    status:"review",version:1,acceptance:"脸不漂",reviewerId:"chatgpt-review-1",reviewerName:"ChatGPT",result:"v1.mp4"};
+  const r=reworkTask(t,"手不对,重做",a,[]);
+  assert.equal(r.version,2); assert.equal(r.parentId,"t1");
+  assert.equal(r.reviewerName,"ChatGPT"); assert.equal(r.history.length,1);
+  assert.equal(r.history[0].opinion,"手不对,重做");
+  assert.ok(r.handoff.includes("审查意见"));
 });
 console.log("ALL TESTS PASS", n);
 // Release gate (version drift / ASCII installer / update+migration safeguards).

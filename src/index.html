@@ -168,11 +168,11 @@ body.dark .board .col{background:#273449}.wall{display:grid;grid-template-column
     <button class="rail-btn" id="toggleRight" title="收缩/展开派单栏">▶</button>
     <div class="rail-label">派单任务</div>
     <h3>派单任务 <a style="font-size:12px;color:#718096;font-weight:400;cursor:pointer" id="allTasks">全部任务 &gt;</a></h3>
-    <div class="tabs" id="taskTabs"><button data-f="all" class="on">全部</button><button data-f="running">进行中</button><button data-f="done">已完成</button></div><div id="tasks"></div>
+    <div class="tabs" id="taskTabs"><button data-f="all" class="on">全部</button><button data-f="running">进行中</button><button data-f="review">待验收</button><button data-f="done">已完成</button></div><div id="tasks"></div>
     <div class="summary">
       <div><b id="sumTotal">0</b><span>今日派单</span></div>
       <div><b id="sumRun">0</b><span>进行中</span></div>
-      <div><b id="sumDone">0</b><span>已完成</span></div>
+      <div><b id="sumReview">0</b><span>待验收</span></div><div><b id="sumDone">0</b><span>已完成</span></div>
     </div>
     <button class="primary" id="newTask">+ 新建派单指令</button>
     <p class="hint">派单在主号聊天里下令,这里是执行台:交接包复制后切到目标账号粘贴,你确认发送。快捷键 Ctrl+1~9 切号 · Ctrl+N 新建派单 · Ctrl+R 刷新额度。</p>
@@ -184,7 +184,7 @@ body.dark .board .col{background:#273449}.wall{display:grid;grid-template-column
 
 <script src="./vendor/tesseract.min.js"></script>
 <script type="module">
-import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, normalizeState, isHttpUrl, clampQuota, localDateStr, parseQuotaText, parseApiQuota, formatQuota, compareVersion, QUOTA_DEFAULTS, quotaLevel, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, attachResults, healthIssues, quotaAlerts, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, encryptBackup, decryptBackup, bytesToB64, b64ToBytes, accountAvatarLabel, isAvatarDataUrl, squareCrop, classifyQuotaFailure, grabSummaryText, acceptQuota , isLocalAccount, accountKind, LOCAL_APP_HINTS, localAccountLabel, isLocalAppPath, updateButtonLabel, identityLabel, identityStatusOf, verifyIdentity, markIdentityMismatch, swapAccountIdentity, renameAccountIdentity } from "./logic.js";
+import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, normalizeState, isHttpUrl, clampQuota, localDateStr, parseQuotaText, parseApiQuota, formatQuota, compareVersion, QUOTA_DEFAULTS, quotaLevel, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, attachResults, healthIssues, quotaAlerts, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, encryptBackup, decryptBackup, bytesToB64, b64ToBytes, accountAvatarLabel, isAvatarDataUrl, squareCrop, classifyQuotaFailure, grabSummaryText, acceptQuota , isLocalAccount, accountKind, LOCAL_APP_HINTS, localAccountLabel, isLocalAppPath, updateButtonLabel, identityLabel, identityStatusOf, verifyIdentity, markIdentityMismatch, swapAccountIdentity, renameAccountIdentity, TASK_STAGES, pickReviewer, validateDispatch, acceptanceItems, canCloseTask, buildReviewHandoff, parseReturnPack, reworkTask } from "./logic.js";
 const T = window.__TAURI__?.core;
 const invoke = async (cmd, args) => { if (!T) throw new Error("browser-preview"); return T.invoke(cmd, args); };
 let state = { accounts: defaultAccounts(), tasks: [], platforms: PLATFORMS, ui: { leftCollapsed: false, rightCollapsed: false }, queueDir: "E:\\muse\\agent-queue", current: "muse-main" };
@@ -266,21 +266,25 @@ function render(){
     </div>`; }).join("");
   document.querySelectorAll("[data-acct]").forEach(el => el.onclick = () => selectAccount(el.dataset.acct));
 
-  const pill = {running:"进行中",done:"已完成",queued:"排队中",blocked:"卡住"};
   const tf = window.__taskFilter || "all";
-  const shown = searchAll([],state.tasks,_q).tasks.filter(t => tf==="all" ? true : tf==="running" ? (t.status==="running"||t.status==="queued"||t.status==="blocked") : t.status==="done");
-  $("tasks").innerHTML = shown.slice(-8).reverse().map(t => `
-    <div class="task"><div class="t"><span>${esc(t.title)}</span><span class="pill ${t.status}">${pill[t.status]||t.status}</span></div>
-    <div class="sub">${esc(t.capability)} → ${esc(t.accountName)}<br>${esc((t.createdAt||"").replace("T"," ").slice(0,16))}${t.version?" · v"+t.version:""}${t.result?"<br>结果: "+esc(t.result):""}${(t.results||[]).map(r=>"<br>📁 "+esc(r.path)).join("")}</div>
+  const shown = searchAll([],state.tasks,_q).tasks.filter(t => tf==="all" ? true : tf==="running" ? (t.status==="running"||t.status==="queued"||t.status==="blocked"||t.status==="pending") : t.status===tf);
+  const card = t => `
+    <div class="task"><div class="t"><span>${esc(t.title)}</span><span class="pill ${t.status}">${TASK_STAGES[t.status]||t.status}</span></div>
+    <div class="sub">${esc(t.capability)} · 谁干:${esc(t.accountName)} · 谁审:${esc(t.reviewerName||"未指定")}<br>${esc((t.createdAt||"").replace("T"," ").slice(0,16))}${t.version?" · v"+t.version:""}${t.result?"<br>结果: "+esc(t.result):""}${(t.results||[]).map(r=>"<br>📁 "+esc(r.path)).join("")}</div>
     <div class="acts">
       <button data-act="copy" data-id="${esc(t.id)}">复制交接包</button>
       <button data-act="goto" data-id="${esc(t.id)}">切到账号</button>
-      ${t.status!=="done"?`<button data-act="done" data-id="${esc(t.id)}">回填完成</button><button data-act="block" data-id="${esc(t.id)}">标记卡住</button>`:`<button data-act="del" data-id="${esc(t.id)}">删除记录</button>`}
+      ${t.status==="review"?`<button data-act="accept" data-id="${esc(t.id)}">验收</button>`:t.status!=="done"?`<button data-act="done" data-id="${esc(t.id)}">回填产出</button><button data-act="block" data-id="${esc(t.id)}">标记卡住</button>`:`<button data-act="del" data-id="${esc(t.id)}">删除记录</button>`}
       <button data-act="retry" data-id="${esc(t.id)}">自动重派</button><button data-act="chain" data-id="${esc(t.id)}">版本链</button>
-    </div></div>`).join("") || `<p class="hint">暂无派单。点下面新建,或在主号聊天里下令。</p>`;
+    </div></div>`;
+  const groups = [["待派单",["pending","queued"]],["进行中",["running","blocked"]],["待验收",["review"]],["已完成",["done"]]];
+  $("tasks").innerHTML = groups.map(([g,st]) => {
+    const list = shown.filter(t=>st.includes(t.status)).slice(-6).reverse();
+    return list.length ? `<div class="hint" style="margin:8px 0 4px"><b>${g}</b> ${list.length}</div>` + list.map(card).join("") : "";
+  }).join("") || `<p class="hint">暂无派单。点下面新建,或在主号聊天里下令。</p>`;
   document.querySelectorAll("[data-act]").forEach(b => b.onclick = () => taskAction(b.dataset.act, b.dataset.id));
   const s = todaySummary(state.tasks, localDateStr(new Date()));
-  $("sumTotal").textContent = s.total; $("sumRun").textContent = s.running; $("sumDone").textContent = s.done;
+  $("sumTotal").textContent = s.total; $("sumRun").textContent = s.running; $("sumDone").textContent = s.done; $("sumReview").textContent = state.tasks.filter(t=>t.status==="review").length;
 }
 
 async function taskAction(act, id){
@@ -294,6 +298,7 @@ async function taskAction(act, id){
     selectAccount(t.accountId);
     if (a && isLocalAccount(a) && a.platform!=="codex") openLocalAccount(a); }
   if (act === "done") openResult(t);
+  if (act === "accept") openAccept(t);
   if (act === "block"){ t.status="blocked"; logOp(state,"标记卡住 "+t.title); save(); render(); toast("已标记卡住,点自动重派换号重做"); }
   if (act === "chain"){ const ch=versionChain(state.tasks,t);
     openModal(`<h2>版本链 · ${esc(t.title)}</h2>`+ch.map(x=>`<div class="mrow"><b style="flex:1">v${x.version||1} → ${esc(x.accountName)}</b><span>${esc(x.status)}</span><span style="font-size:12px;color:#718096">${esc((x.createdAt||"").replace("T"," ").slice(0,16))}</span>${x.result?`<div style="flex-basis:100%">${esc(x.result)}</div>`:""}</div>`).join("")+`<div class="foot"><button class="primary" onclick="document.getElementById('modal').classList.remove('open')">关闭</button></div>`); }
@@ -704,7 +709,7 @@ function openNewTask(){
     <div class="foot"><button id="tCancel">取消</button><button class="primary" id="tOk">派单并复制交接包</button></div>`);
   const updPreview = () => { const a = routeAccount(state.accounts, $("tCap").value, state.tasks);
     const mm = state.accounts.filter(x=>x.capability===$("tCap").value && identityStatusOf(x)==="mismatch");
-    $("routePreview").innerHTML = a ? `将派给 <b>${esc(a.name)}</b>(${esc(plat(a.platform).name)} · ${esc(a.capability)}${isLocalAccount(a)?" · Windows本地版":""}) · 额度 ${isLocalAccount(a)?"未知(本地版不抓)":a.quotaText?esc(a.quotaText):a.quota!=null?a.quota+"%":"未知"}<br>${identityStatusOf(a)==="unverified"?"⚠ 这个号身份未核对,左栏标签可能与实际登录账号对不上,建议先去账号管理对齐。<br>":""}${mm.length?"⚠ "+mm.map(x=>esc(x.name)).join("、")+" 身份对不上,已暂停自动派单。<br>":""}生成默认使用词元,不用免费额度;${isLocalAccount(a)&&a.platform!=="codex"?"交接包自动复制并打开本地应用,你粘贴确认发送(半自动)。":"交接包自动复制并切到该号,你确认发送。"}`
+    $("routePreview").innerHTML = a ? `将派给 <b>${esc(a.name)}</b>(${esc(plat(a.platform).name)} · ${esc(a.capability)}${isLocalAccount(a)?" · Windows本地版":""}) · 额度 ${isLocalAccount(a)?"未知(本地版不抓)":a.quotaText?esc(a.quotaText):a.quota!=null?a.quota+"%":"未知"}<br>${identityStatusOf(a)==="unverified"?"⚠ 这个号身份未核对,左栏标签可能与实际登录账号对不上,建议先去账号管理对齐。<br>":""}${mm.length?"⚠ "+mm.map(x=>esc(x.name)).join("、")+" 身份对不上,已暂停自动派单。<br>":""}验收号:${esc((pickReviewer(state.accounts,a.id)||{}).name||"未指定(产出号≠验收号)")};生成默认使用词元,不用免费额度;${isLocalAccount(a)&&a.platform!=="codex"?"交接包自动复制并打开本地应用,你粘贴确认发送(半自动)。":"交接包自动复制并切到该号,你确认发送。"}`
       : "⚠ 没有可用账号接这一单,先看左栏额度灯/账号状态。" + (mm.length ? " 其中 " + mm.map(x=>esc(x.name)).join("、") + " 是身份对不上被暂停派单,去账号管理对齐后恢复。" : ""); };
   $("tCap").onchange = updPreview; updPreview();
   $("tTpl").onchange = () => { const tp=(state.templates||[]).find(x=>x.id===$("tTpl").value); if(!tp) return;
@@ -713,7 +718,8 @@ function openNewTask(){
   $("tCancel").onclick = closeModal;
   $("tOk").onclick = async () => {
     const cap = $("tCap").value, title = $("tTitle").value.trim();
-    if (!title) return toast("先填任务标题");
+    const v = validateDispatch({ title, acceptance: $("tAcc").value });
+    if (!v.ok) return toast(v.error);
     const batchN = Math.max(1, Math.min(30, Number($("tBatch").value)||1));
     if (batchN > 1) {
       const plan = batchPlan(state.accounts, cap, batchN, state.tasks);
@@ -725,7 +731,10 @@ function openNewTask(){
           accountName: acct.name, constraints: $("tCons").value.trim(), acceptance: $("tAcc").value.trim() });
         state.tasks.push({ id: slugId("task"), title: ti, capability: cap, accountId: acct.id,
           accountName: acct.name, status: acct.platform==="codex"?"queued":"running",
-          createdAt: new Date().toISOString(), handoff, result:"", results:[], version:1 });
+          createdAt: new Date().toISOString(), handoff, result:"", results:[], version:1,
+          acceptance: $("tAcc").value.trim(),
+          reviewerId: (pickReviewer(state.accounts, acct.id)||{}).id || "",
+          reviewerName: (pickReviewer(state.accounts, acct.id)||{}).name || "" });
         packs.push("【"+ti+" → "+acct.name+"】\n"+handoff);
       });
       logOp(state,"批量派单 "+batchN+" 单 "+cap); save(); render();
@@ -741,7 +750,10 @@ function openNewTask(){
       accountName: acct.name, constraints: $("tCons").value.trim(), acceptance: $("tAcc").value.trim() });
     const task = { id: slugId("task"), title, capability: cap, accountId: acct.id,
       accountName: acct.name, status: acct.platform === "codex" ? "queued" : "running",
-      createdAt: new Date().toISOString(), handoff, result: "" };
+      createdAt: new Date().toISOString(), handoff, result: "",
+      acceptance: $("tAcc").value.trim(),
+      reviewerId: (pickReviewer(state.accounts, acct.id)||{}).id || "",
+      reviewerName: (pickReviewer(state.accounts, acct.id)||{}).name || "" };
     state.tasks.push(task); save(); render();
     await navigator.clipboard.writeText(handoff).catch(()=>{});
     closeModal();
@@ -761,11 +773,55 @@ function openNewTask(){
   };
 }
 function openResult(t){
-  openModal(`<h2>回填结果</h2><label>${esc(t.title)} → ${esc(t.accountName)}</label>
-    <textarea id="rBody" placeholder="产出文件路径或结论摘要"></textarea>
-    <div class="foot"><button id="rCancel">取消</button><button class="primary" id="rOk">完成关单</button></div>`);
+  openModal(`<h2>回填产出 → 待验收</h2><label>${esc(t.title)} · 谁干:${esc(t.accountName)} · 谁审:${esc(t.reviewerName||"未指定")}</label>
+    <p class="hint">回包四样:产出/证据/未验证/待定,缺项会标红提醒。回填后进待验收,没有验收通过不能关单。</p>
+    <textarea id="rBody" placeholder="产出:文件路径或结论
+证据:...
+未验证:...
+待定:..."></textarea>
+    <div id="rWarn" style="color:#b3261e;font-size:13px"></div>
+    <div class="foot"><button id="rCancel">取消</button><button class="primary" id="rOk">提交待验收并复制审查包</button></div>`);
   $("rCancel").onclick = closeModal;
-  $("rOk").onclick = () => { t.result = $("rBody").value.trim(); attachResults(t,t.result); t.status = "done"; logOp(state,"回填完成 "+t.title); save(); render(); closeModal(); toast("已关单,回主号验收"); };
+  $("rOk").onclick = async () => {
+    const body = $("rBody").value.trim(); if (!body) return toast("先填产出");
+    const pk = parseReturnPack(body);
+    if (!pk.ok && !$("rWarn").dataset.ack) {
+      $("rWarn").textContent = "⚠ 回包缺:" + pk.missing.join("、") + "。补齐,或再点一次强行提交。";
+      $("rWarn").dataset.ack = "1"; return;
+    }
+    t.result = body; attachResults(t, body); t.status = "review";
+    logOp(state,"回填产出待验收 "+t.title); save(); render(); closeModal();
+    await navigator.clipboard.writeText(buildReviewHandoff(t)).catch(()=>{});
+    toast("已进待验收,审查交接包已复制,切到验收号 "+(t.reviewerName||"")+" 粘贴确认发送");
+    if (t.reviewerId) selectAccount(t.reviewerId);
+  };
+}
+function openAccept(t){
+  const items = acceptanceItems(t);
+  openModal(`<h2>验收 · ${esc(t.title)}</h2>
+    <p class="hint">谁干:${esc(t.accountName)} · 谁审:${esc(t.reviewerName||"未指定")} · v${t.version||1}<br>产出/证据:${esc(t.result||"")}</p>
+    ${items.map((x,i)=>`<label style="display:block"><input type="checkbox" data-acc="${i}"> ${esc(x)}</label>`).join("")}
+    <label style="display:block"><input type="checkbox" id="accEvidence"> 证据已看</label>
+    <label>审查意见(返工必填)</label><textarea id="accOpinion" placeholder="不合格写清改哪几处"></textarea>
+    <div class="foot"><button id="accCancel">取消</button><button id="accRework">不合格,按意见返工</button><button class="primary" id="accOk">验收通过,关单</button></div>`);
+  $("accCancel").onclick = closeModal;
+  $("accOk").onclick = () => {
+    const checked = items.map((_,i)=>document.querySelector(`[data-acc="${i}"]`).checked);
+    const r = canCloseTask(t, checked, $("accEvidence").checked);
+    if (!r.ok) return toast(r.error);
+    t.status = "done"; t.reviewOpinion = $("accOpinion").value.trim();
+    logOp(state,"验收通过关单 "+t.title); save(); render(); closeModal(); toast("验收通过,已关单");
+  };
+  $("accRework").onclick = async () => {
+    const op = $("accOpinion").value.trim(); if (!op) return toast("返工先写审查意见");
+    const r = reworkTask(t, op, state.accounts, state.tasks);
+    if (!r) return toast("没有可用账号返工,先看额度/身份状态");
+    t.status = "blocked"; state.tasks.push(r);
+    logOp(state,"返工 v"+r.version+" "+t.title+" → "+r.accountName); save(); render(); closeModal();
+    await navigator.clipboard.writeText(r.handoff).catch(()=>{});
+    toast("已按审查意见返工 v"+r.version+" 给 "+r.accountName+",交接包已复制(版本记录保留)");
+    selectAccount(r.accountId);
+  };
 }
 $("btnAddAcct").onclick = () => openAddAccount();
 $("btnManage").onclick = openManage;

@@ -305,6 +305,12 @@ check("C: copy cleanup guarded, exact path, verified contents, logged",
   && mainRs.includes('cdir.join("uninstall.exe")')
   && read("tests/ci-virtual.ps1").includes("C: old copy cleaned"));
 
+check("pipeline + peer review + acceptance gate in UI/logic",
+  logicJs.includes("pickReviewer") && logicJs.includes("canCloseTask")
+  && indexHtml.includes("谁审:") && indexHtml.includes("待验收")
+  && indexHtml.includes("缺验收标准不许派单") === false
+  && logicJs.includes("缺验收标准不许派单"));
+
 if (fails.length) {
   console.error(`\nRELEASE GATE FAILED (${fails.length}):\n- ` + fails.join("\n- "));
   process.exit(1);

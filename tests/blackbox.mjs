@@ -150,15 +150,34 @@ try {
   check("dispatch dialog opens with route preview", await ev(
     `!!document.getElementById("tTitle")`),
     await ev(`document.getElementById("modal")?.textContent.slice(0,80)`));
-  await ev(`(()=>{const t=document.getElementById("tTitle");t.value="门禁黑盒派单";t.dispatchEvent(new Event("input",{bubbles:true}));})()`);
+  await ev(`(()=>{const t=document.getElementById("tTitle");t.value="门禁黑盒派单";t.dispatchEvent(new Event("input",{bubbles:true}));document.getElementById("tAcc").value="产出回主号验收";})()`);
   await sleep(300);
   check("route preview names an account", await ev(
     `(document.getElementById("routePreview")?.textContent||"").length>0`),
     await ev(`document.getElementById("routePreview")?.textContent`));
   await ev(`document.getElementById("tOk").click()`);
   await sleep(500);
-  check("task created in right rail", await ev(
-    `document.getElementById("tasks").textContent.includes("门禁黑盒派单")`));
+  check("task created in pipeline board with reviewer", await ev(
+    `(()=>{const t=document.getElementById("tasks").textContent;
+      return t.includes("门禁黑盒派单")&&t.includes("进行中")&&t.includes("谁干:")&&t.includes("谁审:")})()`),
+    await ev(`document.getElementById("tasks").textContent.slice(0,200)`));
+  await ev(`document.querySelector('[data-act="done"]').click()`);
+  await sleep(300);
+  await ev(`document.getElementById("rBody").value="产出:/tmp/x.mp4 证据:截图 未验证:真机 待定:无";document.getElementById("rOk").click()`);
+  await sleep(400);
+  check("return pack moves task to review column", await ev(
+    `(()=>{const t=document.getElementById("tasks").textContent;
+      return t.includes("待验收")&&!!document.querySelector('[data-act="accept"]')})()`));
+  await ev(`document.querySelector('[data-act="accept"]').click()`);
+  await sleep(300);
+  await ev(`document.getElementById("accOk").click()`);
+  await sleep(300);
+  check("unchecked acceptance cannot close (modal stays)", await ev(
+    `!!document.getElementById("accOk")`));
+  await ev(`document.querySelector('[data-acc="0"]').checked=true;document.getElementById("accEvidence").checked=true;document.getElementById("accOk").click()`);
+  await sleep(400);
+  check("checked acceptance closes task to done column", await ev(
+    `document.getElementById("tasks").textContent.includes("已完成")`));
 
   const s = await send("Page.captureScreenshot", { format: "png" });
   fs.writeFileSync(shot, Buffer.from(s.result.data, "base64"));

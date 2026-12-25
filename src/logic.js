@@ -394,6 +394,8 @@ export function makeRetry(task, accounts, tasks=[]){
   return { id: slugId("task"), title: task.title, capability: task.capability,
     accountId: acct.id, accountName: acct.name, status: acct.platform==="codex"?"queued":"running",
     createdAt: new Date().toISOString(), version, parentId: task.id,
+    acceptance: task.acceptance || "", reviewerId: task.reviewerId || "",
+    reviewerName: task.reviewerName || "", history: task.history || [],
     handoff: buildHandoff({task: task.title+"\n(第"+version+"版重派,上一版卡住/不合格,按原任务重做)", capability: task.capability, accountName: acct.name}),
     result:"", results:[] };
 }
@@ -487,9 +489,68 @@ export function dailyReport(tasks, quotaHistory, dateStr){
     blocked:day.filter(t=>t.status==="blocked").length, byCap, byAcct, quotaConsumed:Math.round(consumed*100)/100 };
 }
 export function progressBoard(tasks){
-  const cols={queued:[],running:[],blocked:[],done:[]};
+  const cols={pending:[],queued:[],running:[],blocked:[],review:[],done:[]};
   for(const t of tasks||[]) if(cols[t.status]) cols[t.status].push(t);
   return cols;
+}
+// ---- task pipeline + peer review (v0.4.14) ----
+// 待派单(pending/queued) -> 进行中(running) -> 待验收(review) ->
+// 返工(running, version+1) -> 已完成(done). No acceptance, no close.
+export const TASK_STAGES = { pending:"待派单", queued:"待派单", running:"进行中",
+  blocked:"卡住", review:"待验收", done:"已完成" };
+export function pickReviewer(accounts, producerId) {
+  const ok = a => a && a.id !== producerId && a.id !== "muse-main" &&
+    a.status !== "offline" && identityStatusOf(a) !== "mismatch";
+  return (accounts || []).find(a => a.platform === "chatgpt" && ok(a))
+    || (accounts || []).find(a => a.platform === "muse" && ok(a))
+    || (accounts || []).find(ok) || null;
+}
+export function validateDispatch({ title, acceptance } = {}) {
+  if (!String(title || "").trim()) return { ok: false, error: "先填任务标题" };
+  if (!String(acceptance || "").trim())
+    return { ok: false, error: "缺验收标准不许派单:先写清做到什么样算过" };
+  return { ok: true };
+}
+export function acceptanceItems(task) {
+  const items = String(task?.acceptance || "").split(/[\n;；]/).map(x => x.trim()).filter(Boolean);
+  return items.length ? items : ["达到验收标准"];
+}
+export function canCloseTask(task, checked, evidenceSeen) {
+  if (!task || task.status !== "review")
+    return { ok: false, error: "还没到待验收:先回填产出,再验收关单" };
+  const items = acceptanceItems(task);
+  if (!Array.isArray(checked) || checked.length < items.length || !checked.every(Boolean))
+    return { ok: false, error: "验收清单没勾完,不能标完成" };
+  if (!evidenceSeen) return { ok: false, error: "证据还没看,不能标完成" };
+  return { ok: true };
+}
+export function buildReviewHandoff(task) {
+  return ["【审查交接包 · 分工互审】",
+    "你是验收号,只审不改方向;不合格写清改哪几处,回主号。",
+    "", "任务: " + (task.title || ""),
+    "产出号: " + (task.accountName || "") + "  验收号: " + (task.reviewerName || ""),
+    "验收标准: " + (task.acceptance || ""),
+    "产出/证据位置: " + (task.result || "(见任务卡回填)"),
+    "回包四样: 产出/证据/未验证/待定,结论写通过或返工+意见。"].join("\n");
+}
+export function parseReturnPack(text) {
+  const t = String(text || "");
+  const missing = ["产出", "证据", "未验证", "待定"].filter(k => !t.includes(k));
+  return { ok: missing.length === 0, missing };
+}
+export function reworkTask(task, opinion, accounts, tasks = []) {
+  const r = makeRetry(task, accounts, tasks);
+  if (!r) return null;
+  r.acceptance = task.acceptance || "";
+  r.reviewerId = task.reviewerId || ""; r.reviewerName = task.reviewerName || "";
+  r.reviewOpinion = String(opinion || "");
+  r.history = [...(task.history || []),
+    { version: task.version || 1, accountName: task.accountName, result: task.result || "",
+      opinion: String(opinion || ""), at: new Date().toISOString() }];
+  r.handoff = buildHandoff({ task: task.title + "\n(返工 v" + r.version + ",审查意见:" +
+    String(opinion || "按验收标准重做") + ")", capability: task.capability,
+    accountName: r.accountName, acceptance: task.acceptance });
+  return r;
 }
 // ---- templates / prompts / batch ----
 export function defaultTemplates(){ return [
