@@ -159,6 +159,19 @@ try {
   $env:UAC_UPDATE_MANIFEST = "http://127.0.0.1:18765/latest.json"
   $env:UAC_UPDATE_AUTO = "1"
   Start-Process $oldExe | Out-Null
+  $t0 = Get-Date
+  while (-not (Test-Path $smoke2) -and ((Get-Date)-$t0).TotalSeconds -lt 150) {
+    Start-Sleep -Seconds 5 }
+  if (-not (Test-Path $smoke2)) {
+    # One relaunch retry (CI #41 flake: update never fired); dump log.
+    if (Test-Path "$homeDir\data\update.log") {
+      Get-Content "$homeDir\data\update.log" | ForEach-Object {
+        Write-Host "::error::UAC-VIRTUAL UPDATELOG: $_" } }
+    else { Write-Host "::error::UAC-VIRTUAL UPDATELOG: (none)" }
+    Get-Process unified-ai-control -ErrorAction SilentlyContinue |
+      ForEach-Object { Write-Host "::error::UAC-VIRTUAL PROC: $($_.Id) $($_.Path)" }
+    Start-Process $oldExe | Out-Null
+  }
   Wait-File $smoke2 300 "relaunched app smoke after in-app update"
   $s2 = Get-Content $smoke2 -Raw | ConvertFrom-Json
   Assert ($s2.version -eq $nextVer) "in-app update relaunched as v$nextVer (got $($s2.version))"
