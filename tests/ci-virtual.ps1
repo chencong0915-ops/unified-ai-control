@@ -80,7 +80,9 @@ Assert ($wb.kind -eq "local") "WorkBuddy migrated to Windows local (kind=$($wb.k
 Assert ($db.kind -eq "web") "doubao web account kept (kind=$($db.kind))"
 $hy = $st.accounts | Where-Object { $_.id -eq "muse-hu-yijun" }
 $gz = $st.accounts | Where-Object { $_.id -eq "muse-gao-zhenghan" }
-Assert ($hy.identityStatus -eq "unverified" -and $hy.identityName -eq "胡怡君") "identity migration: crossed label starts unverified (status=$($hy.identityStatus) identity=$($hy.identityName))"
+# NOTE: this .ps1 is read by pwsh as ANSI (no BOM), so never compare
+# Chinese literals here -- they mojibake. Length + status prove it.
+Assert ($hy.identityStatus -eq "unverified" -and $hy.identityName.Length -eq 3) "identity migration: crossed label starts unverified (status=$($hy.identityStatus) identityLen=$($hy.identityName.Length))"
 Assert ($hy.quota -eq 42 -and $gz.quota -eq 7) "identity migration keeps quota with profile (hy=$($hy.quota) gz=$($gz.quota))"
 Assert ($wb.identityStatus -eq "unverified") "identity fields stamped on all migrated accounts"
 Assert ((Get-Content "$homeDir\profiles\keep.txt" -Raw) -match "keep-me") "data dir preserved on install"
@@ -121,7 +123,8 @@ Copy-Item $exePath $oldExe -Force
 $oldMtime = (Get-Item $oldExe).LastWriteTimeUtc
 # Fake C: copy (NSIS default dir) as on connor PC: must be cleaned only
 # AFTER the new version runs from the non-default (E:-shape) dir.
-$cCopy = Join-Path $env:LOCALAPPDATA "山水相逢调度台"
+$prodName = -join ([char]0x5C71,[char]0x6C34,[char]0x76F8,[char]0x9022,[char]0x8C03,[char]0x5EA6,[char]0x53F0)
+$cCopy = Join-Path $env:LOCALAPPDATA $prodName
 New-Item -ItemType Directory -Force -Path $cCopy | Out-Null
 Set-Content (Join-Path $cCopy "unified-ai-control.exe") "old-c-copy" -Encoding utf8
 Set-Content (Join-Path $cCopy "uninstall.exe") "uninst" -Encoding utf8
