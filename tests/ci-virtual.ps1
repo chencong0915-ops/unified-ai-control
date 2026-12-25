@@ -103,8 +103,12 @@ foreach ($f in $versionFiles) {
   (Get-Content $f -Raw) -replace [regex]::Escape($ver), $nextVer | Set-Content $f -Encoding utf8 -NoNewline
 }
 try {
-  npx tauri build --bundles nsis -- --locked
-  if ($LASTEXITCODE -ne 0) { throw "test version build failed" }
+  npx tauri build --bundles nsis -- --locked *> "$env:RUNNER_TEMP\uac-build.log"
+  if ($LASTEXITCODE -ne 0) {
+    Get-Content "$env:RUNNER_TEMP\uac-build.log" -Tail 15 | ForEach-Object {
+      Write-Host "::error::UAC-VIRTUAL BUILD: $_" }
+    throw "test version build failed"
+  }
 } finally {
   git checkout -- $versionFiles
 }
