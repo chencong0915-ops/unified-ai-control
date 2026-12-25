@@ -184,7 +184,7 @@ const logicJs = read("src/logic.js");
 for (const cmd of ["detect_local_apps","pick_local_app","open_local_app","local_app_status"])
   check(`local command ${cmd} is async off main thread`,
     mainRs.includes(`async fn ${cmd}(`) && mainRs.includes(`${cmd}_impl`)
-    && (mainRs.includes(cmd + ",") || mainRs.includes(cmd + "\n")));
+    && new RegExp(cmd + "\\s*[,\\n\\r]").test(mainRs));
 check("local detection scans start menu + uninstall registry read-only",
   mainRs.includes("Start Menu") && mainRs.includes("CurrentVersion\\Uninstall")
   && mainRs.includes("WScript.Shell"));
@@ -235,11 +235,6 @@ if (process.argv.includes("--online")) {
   console.log(`online manifest version=${man.version} local=${VERSION}`);
 }
 
-if (fails.length) {
-  console.error(`\nRELEASE GATE FAILED (${fails.length}):\n- ` + fails.join("\n- "));
-  process.exit(1);
-}
-
 // 9. Background auto-update + virtual-run hooks (v0.4.13 hard gate)
 check("auto-update commands async + registered",
   ["update_status","start_update_download","cancel_update_download","install_downloaded_update"]
@@ -263,5 +258,11 @@ check("CI virtual script present (workflow order enforced in CI)",
   read("tests/ci-virtual.ps1").includes("VIRTUAL ALL PASS"));
 check("latest.json size for progress (workflow or feed)",
   wf.includes("size = $exe.Length") || read("tests/ci-virtual.ps1").includes("size = $size"));
+
+
+if (fails.length) {
+  console.error(`\nRELEASE GATE FAILED (${fails.length}):\n- ` + fails.join("\n- "));
+  process.exit(1);
+}
 
 console.log(`RELEASE GATE PASS ${n} (version ${VERSION})`);
