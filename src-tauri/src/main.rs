@@ -1452,6 +1452,21 @@ fn main() {
 mod tests {
     use super::*;
 
+    // CI log download needs admin rights we do not have; surface test
+    // diagnostics as workflow annotations + step summary instead.
+    fn diag(msg: &str) {
+        println!("::error::UAC-TEST {msg}");
+        if let Ok(p) = std::env::var("GITHUB_STEP_SUMMARY") {
+            use std::io::Write as _;
+            if let Ok(mut f) = fs::OpenOptions::new().append(true).open(p) {
+                let _ = writeln!(f, "UAC-TEST {msg}");
+            }
+        }
+    }
+    fn check(cond: bool, msg: String) {
+        if !cond { diag(&msg); panic!("{msg}"); }
+    }
+
     #[test]
     fn version_compare() {
         assert!(version_newer("0.4.14", "0.4.13"));
@@ -1470,7 +1485,10 @@ mod tests {
     }
     #[test]
     fn local_path_validation() {
-        assert!(valid_local_path(r"C:\Windows\System32\notepad.exe").is_ok());
+        // cmd.exe exists on every Windows incl. Server runners;
+        // notepad.exe is a Store stub / may be absent there.
+        check(valid_local_path(r"C:\Windows\System32\cmd.exe").is_ok(),
+              "cmd.exe should validate".into());
         assert!(valid_local_path("relative.exe").is_err());
         assert!(valid_local_path(r"C:\nope\missing.exe").is_err());
         assert!(valid_local_path(r"C:\Windows\System32\drivers\etc\hosts").is_err());
@@ -1490,20 +1508,25 @@ mod tests {
         let t0 = std::time::Instant::now();
         let r = check_update_impl();
         std::env::remove_var("UAC_UPDATE_MANIFEST");
-        assert!(r.is_err(), "slow feed should error, got ok");
-        assert!(t0.elapsed().as_secs() < 28, "took {:?}", t0.elapsed());
+        check(r.is_err(), format!("slow feed should error, got ok after {:?}", t0.elapsed()));
+        check(t0.elapsed().as_secs() < 28, format!("slow feed took {:?}", t0.elapsed()));
     }
-    // Fake local app: copy notepad to a unique exe name + Start Menu
-    // shortcut, then detect -> open -> status -> open again -> kill.
+    // Fake local app: copy a long-running exe to a unique name + Start
+    // Menu shortcut, then detect -> open -> status -> open again -> kill.
+    // notepad.exe is a Store stub on modern Windows (renamed copy exits
+    // immediately), so use powershell.exe / cmd.exe copies, which stay up.
     #[test]
     #[cfg(windows)]
     fn local_app_detect_open_status() {
-        let notepad = PathBuf::from(r"C:\Windows\System32\notepad.exe");
-        if !notepad.exists() { return; }
+        let src = [r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+                   r"C:\Windows\System32\cmd.exe"]
+            .iter().map(PathBuf::from).find(|p| p.exists());
+        let src = match src { Some(s) => s, None => { diag("no fake-app source exe"); return; } };
         let dir = std::env::temp_dir().join("uac-fakewb");
         let _ = fs::create_dir_all(&dir);
         let fake = dir.join("UacFakeWb.exe");
-        fs::copy(&notepad, &fake).unwrap();
+        let _ = fs::remove_file(&fake);
+        fs::copy(&src, &fake).unwrap();
         let appdata = std::env::var("APPDATA").unwrap_or_default();
         let lnk = PathBuf::from(&appdata)
             .join(r"Microsoft\Windows\Start Menu\Programs\UacFakeWb.lnk");
@@ -1515,18 +1538,28 @@ mod tests {
         cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
         let _ = run_out_t(cmd, None, 20);
         let found = detect_local_apps_impl(vec!["uacfakewb".to_string()])
-            .expect("detect should succeed");
-        assert!(found.iter().any(|a| a.path.to_lowercase()
+            .unwrap_or_else(|e| { diag(&format!("detect error: {e}")); panic!("detect: {e}") });
+        check(found.iter().any(|a| a.path.to_lowercase()
                 .ends_with("uacfakewb.exe")),
-            "fake app not detected: {:?}", found.iter().map(|a| &a.path).collect::<Vec<_>>());
+            format!("fake app not detected: {:?}", found.iter().map(|a| &a.path).collect::<Vec<_>>()));
         let path = fake.to_string_lossy().to_string();
-        let opened = open_local_app_impl(path.clone()).expect("open fake app");
-        assert!(opened.running || opened.action == "launched");
-        std::thread::sleep(std::time::Duration::from_millis(800));
-        let st = local_app_status_impl(path.clone()).expect("status probe");
-        assert!(st.known && st.running, "fake app should be running");
-        let again = open_local_app_impl(path).expect("re-open fake app");
-        assert!(again.running, "already-running app should foreground");
+        let opened = open_local_app_impl(path.clone())
+            .unwrap_or_else(|e| { diag(&format!("open error: {e}")); panic!("open: {e}") });
+        check(opened.running || opened.action == "launched",
+              format!("open result action={} running={}", opened.action, opened.running));
+        // Poll: renamed powershell/cmd needs a moment to appear.
+        let mut st = local_app_status_impl(path.clone()).expect("status probe");
+        for _ in 0..20 {
+            if st.known && st.running { break; }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            st = local_app_status_impl(path.clone()).expect("status probe");
+        }
+        check(st.known && st.running,
+              format!("fake app should be running known={} running={}", st.known, st.running));
+        let again = open_local_app_impl(path)
+            .unwrap_or_else(|e| { diag(&format!("re-open error: {e}")); panic!("re-open: {e}") });
+        check(again.running,
+              format!("already-running app should foreground action={}", again.action));
         let mut kill = Command::new("taskkill");
         kill.args(["/IM", "UacFakeWb.exe", "/F"]);
         let _ = kill.output();
