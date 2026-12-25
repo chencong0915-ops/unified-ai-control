@@ -728,6 +728,80 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
+// Shared silent updater (v0.4.14 real-machine root cause): NSIS /S alone
+// installs to the DEFAULT dir (%LOCALAPPDATA%\<product>), but connor runs
+// the app from E:\muse\ShanshuiDispatch-windows -- the update landed on C:
+// twice while the relaunched exe stayed the old E: copy, so it "never
+// updated". Fix: install into the CURRENT exe dir via /D=<dir> (/D must be
+// last and unquoted; ProcessStartInfo.Arguments passes it raw, unlike
+// Start-Process -ArgumentList which quotes paths with spaces), verify the
+// target exe mtime actually advanced, fall back to the default dir only
+// on failure (relaunching THAT exe, never silently the old one), log
+// everything to update.log, delete the downloaded installer afterwards.
+// ALWAYS relaunches an exe (new on success, fallback/old on failure).
+fn spawn_silent_update(installer: &str, ver: &str) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe_name = exe.file_name().map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "unified-ai-control.exe".to_string());
+    let cur_dir = exe.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
+    let default_dir = std::env::var("LOCALAPPDATA").map(|d| PathBuf::from(d).join("山水相逢调度台"))
+        .unwrap_or_else(|_| cur_dir.clone());
+    let (install_dir, fallback_dir, reason) = if writable(&cur_dir) {
+        (cur_dir.clone(), default_dir.clone(), String::new())
+    } else {
+        (default_dir.clone(), PathBuf::new(),
+         format!("当前目录不可写,新版装到 {} 并从那里打开", default_dir.display()))
+    };
+    let target_exe = install_dir.join(&exe_name);
+    let data = base_dir().join("data");
+    let _ = fs::create_dir_all(&data);
+    let log = data.join("update.log");
+    let result = data.join("update-result.txt");
+    let script = "Start-Sleep -Milliseconds 900; \
+        function Mtime($p){ if(Test-Path $p){ (Get-Item $p).LastWriteTimeUtc.Ticks } else { 0 } } \
+        function RunSetup($dir){ $psi=[Diagnostics.ProcessStartInfo]::new($env:UAC_SETUP); \
+          $psi.Arguments='/S /D='+$dir; $psi.UseShellExecute=$false; \
+          $p=[Diagnostics.Process]::Start($psi); $p.WaitForExit(); return $p.ExitCode } \
+        function ULog($m){ Add-Content -Path $env:UAC_UPDATE_LOG -Value ((Get-Date -Format s)+' '+$m) } \
+        $before=Mtime $env:UAC_EXE; $code=RunSetup $env:UAC_INSTALL_DIR; \
+        $ok=(Test-Path $env:UAC_EXE) -and ((Mtime $env:UAC_EXE) -gt $before); \
+        ULog ('install v'+$env:UAC_UPDATE_VER+' exit='+$code+' dir='+$env:UAC_INSTALL_DIR+' updated='+$ok); \
+        $target=$env:UAC_EXE; \
+        if(-not $ok -and $env:UAC_FALLBACK_DIR){ \
+          $fb=Join-Path $env:UAC_FALLBACK_DIR $env:UAC_EXE_NAME; $b2=Mtime $fb; \
+          $c2=RunSetup $env:UAC_FALLBACK_DIR; \
+          $ok2=(Test-Path $fb) -and ((Mtime $fb) -gt $b2); \
+          ULog ('fallback exit='+$c2+' dir='+$env:UAC_FALLBACK_DIR+' updated='+$ok2); \
+          if($ok2){ $target=$fb; $ok=$true } } \
+        Remove-Item $env:UAC_SETUP -Force -ErrorAction SilentlyContinue; \
+        Set-Content -Path $env:UAC_UPDATE_RESULT -Encoding utf8 -Value ((if($ok){'OK'}else{'FAIL'})+'|'+$target+'|'+$env:UAC_DIR_REASON); \
+        $env:UAC_UPDATE_AUTO='0'; Start-Process $target";
+    let mut cmd = Command::new("powershell");
+    cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script])
+        .env("UAC_SETUP", installer)
+        .env("UAC_EXE", target_exe.to_string_lossy().to_string())
+        .env("UAC_EXE_NAME", &exe_name)
+        .env("UAC_INSTALL_DIR", install_dir.to_string_lossy().to_string())
+        .env("UAC_FALLBACK_DIR", fallback_dir.to_string_lossy().to_string())
+        .env("UAC_DIR_REASON", &reason)
+        .env("UAC_UPDATE_LOG", log.to_string_lossy().to_string())
+        .env("UAC_UPDATE_RESULT", result.to_string_lossy().to_string())
+        .env("UAC_UPDATE_VER", ver);
+    hidden(&mut cmd);
+    cmd.spawn().map_err(|e| e.to_string())?;
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    std::process::exit(0);
+}
+// One-shot update outcome for the relaunched app to surface in the UI
+// (FAIL / fallback dir must never look like silent success).
+#[tauri::command]
+fn last_update_result() -> String {
+    let f = base_dir().join("data").join("update-result.txt");
+    let out = fs::read_to_string(&f).unwrap_or_default();
+    let _ = fs::remove_file(&f);
+    out.trim().to_string()
+}
+
 #[tauri::command]
 async fn install_update(url: String, sha256: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || install_update_impl(url, sha256))
@@ -740,7 +814,8 @@ fn install_update_impl(url: String, sha256: String) -> Result<(), String> {
     }
     let want: String = sha256.chars().filter(|c| c.is_ascii_hexdigit()).collect::<String>().to_lowercase();
     if want.len() != 64 { return Err("bad sha256".to_string()); }
-    let dest = std::env::temp_dir().join("shanshui-dispatch-update.exe");
+    let upd_dir = base_dir().join("updates"); let _ = fs::create_dir_all(&upd_dir);
+    let dest = upd_dir.join("shanshui-dispatch-update.exe");
     let dest_s = dest.to_string_lossy().to_string();
     // GitHub strips non-ASCII chars from uploaded asset names (the Chinese
     // product name becomes ""), so latest.json's percent-encoded Chinese
@@ -769,21 +844,7 @@ fn install_update_impl(url: String, sha256: String) -> Result<(), String> {
     let got: String = hashed.lines().nth(1).unwrap_or("")
         .chars().filter(|c| c.is_ascii_hexdigit()).collect::<String>().to_lowercase();
     if got != want { return Err("sha256 mismatch, update aborted".to_string()); }
-    // NSIS silent install over the current install; data/profiles live in
-    // the fixed data home (base_dir), untouched by the installer.
-    // Silent-install via a detached PowerShell that waits for the installer
-    // then relaunches this app (NSIS /S alone does not restart it). Paths
-    // pass via env vars to avoid quoting issues.
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut cmd = Command::new("powershell");
-    cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command",
-        "Start-Sleep -Milliseconds 800; Start-Process $env:UAC_SETUP -ArgumentList '/S' -Wait; Start-Process $env:UAC_EXE"])
-        .env("UAC_SETUP", &dest_s)
-        .env("UAC_EXE", exe.to_string_lossy().to_string());
-    hidden(&mut cmd);
-    cmd.spawn().map_err(|e| e.to_string())?;
-    std::thread::sleep(std::time::Duration::from_millis(600));
-    std::process::exit(0);
+    spawn_silent_update(&dest_s, "manual")
 }
 
 
@@ -962,27 +1023,7 @@ fn install_downloaded_update_impl() -> Result<(), String> {
         }
         (u.installer.clone(), u.version.clone())
     };
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let log = base_dir().join("data").join("update.log");
-    let _ = fs::create_dir_all(base_dir().join("data"));
-    // Detached updater: waits for this process to exit, silent-installs,
-    // then ALWAYS relaunches the app exe (new version on success, old
-    // version if the installer failed), logging the outcome.
-    let script = "Start-Sleep -Milliseconds 900; \
-        $p = Start-Process $env:UAC_SETUP -ArgumentList '/S' -Wait -PassThru; \
-        Add-Content -Path $env:UAC_UPDATE_LOG -Value ((Get-Date -Format s) + ' install v' + $env:UAC_UPDATE_VER + ' exit=' + $p.ExitCode); \
-        $env:UAC_UPDATE_AUTO = '0'; \
-        Start-Process $env:UAC_EXE";
-    let mut cmd = Command::new("powershell");
-    cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script])
-        .env("UAC_SETUP", &installer)
-        .env("UAC_EXE", exe.to_string_lossy().to_string())
-        .env("UAC_UPDATE_LOG", log.to_string_lossy().to_string())
-        .env("UAC_UPDATE_VER", &ver);
-    hidden(&mut cmd);
-    cmd.spawn().map_err(|e| e.to_string())?;
-    std::thread::sleep(std::time::Duration::from_millis(600));
-    std::process::exit(0);
+    spawn_silent_update(&installer, &ver)
 }
 #[tauri::command]
 async fn install_downloaded_update() -> Result<(), String> {
@@ -1433,6 +1474,7 @@ fn main() {
             start_update_download,
             cancel_update_download,
             install_downloaded_update,
+            last_update_result,
             vault_set,
             vault_list,
             vault_get,

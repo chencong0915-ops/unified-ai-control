@@ -219,6 +219,12 @@ async function load(){
   catch(e){ try { raw = localStorage.getItem("uac-state"); } catch(_){} }
   state = normalizeState(raw || JSON.stringify(state), state);
   save(); // persist migration (e.g. v0.4.11 -> local accounts) immediately
+  // Surface last update outcome: FAIL or fallback-dir install must be
+  // visible, never silent success on the old exe (v0.4.14 root cause).
+  try { const r = await invoke("last_update_result");
+    if (r && r.startsWith("FAIL")) toast("上次更新没装上,现在打开的还是旧版。原因看 data/update.log,或手动下载新版安装包覆盖", 12000);
+    else if (r && r.split("|")[2]) toast("更新说明:"+r.split("|")[2], 12000);
+  } catch(e){}
   render(); selectAccount(state.current, false); refreshLocalStatus();
 }
 let saveWarned = false;

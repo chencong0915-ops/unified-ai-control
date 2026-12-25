@@ -111,14 +111,22 @@ $server = Start-Process python -ArgumentList "-m", "http.server", "18765", "--di
   -WindowStyle Hidden -PassThru
 Start-Sleep -Seconds 2
 
+# Real-machine shape (v0.4.14 root cause): old exe runs from a NON-default
+# dir (connor: E:\muse\ShanshuiDispatch-windows). Update must overwrite
+# THAT exe via /D=, not silently install to the C: default and relaunch old.
+$oldPlace = Join-Path $env:RUNNER_TEMP "old-place"
+New-Item -ItemType Directory -Force -Path $oldPlace | Out-Null
+$oldExe = Join-Path $oldPlace "unified-ai-control.exe"
+Copy-Item $exePath $oldExe -Force
+$oldMtime = (Get-Item $oldExe).LastWriteTimeUtc
 try {
-  Stage "in-app auto-update v$ver -> v$nextVer (local feed)"
+  Stage "in-app auto-update v$ver -> v$nextVer (local feed, non-default dir)"
   $smoke2 = Join-Path $env:RUNNER_TEMP "smoke2.json"
   Remove-Item $smoke2 -ErrorAction SilentlyContinue
   $env:UAC_SMOKE_FILE = $smoke2; $env:UAC_SMOKE_DELAY_MS = "25000"
   $env:UAC_UPDATE_MANIFEST = "http://127.0.0.1:18765/latest.json"
   $env:UAC_UPDATE_AUTO = "1"
-  Start-Process $exePath | Out-Null
+  Start-Process $oldExe | Out-Null
   Wait-File $smoke2 300 "relaunched app smoke after in-app update"
   $s2 = Get-Content $smoke2 -Raw | ConvertFrom-Json
   Assert ($s2.version -eq $nextVer) "in-app update relaunched as v$nextVer (got $($s2.version))"
@@ -126,7 +134,10 @@ try {
   $st2 = Get-Content "$homeDir\data\state.json" -Raw | ConvertFrom-Json
   Assert (($st2.accounts | Where-Object { $_.id -eq "wb" }).kind -eq "local") "migrated accounts preserved across update"
   Assert (($st2.accounts | Where-Object { $_.id -eq "muse-hu-yijun" }).identityStatus -eq "unverified") "identity fields preserved across update"
+  Assert ((Get-Item $oldExe).LastWriteTimeUtc -gt $oldMtime) "non-default dir exe overwritten by update (old-place)"
   Assert (Test-Path "$homeDir\data\update.log") "update.log written"
+  $ulog = Get-Content "$homeDir\data\update.log" -Raw
+  Assert ($ulog -match [regex]::Escape($oldPlace) -and $ulog -match "updated=True") "update.log proves install dir = old-place, updated=True"
   Write-Host (Get-Content "$homeDir\data\update.log" -Raw)
 } finally {
   Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue

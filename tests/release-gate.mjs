@@ -243,7 +243,7 @@ check("update download background thread w/ progress+cancel+sha",
   mainRs.includes("download_update_thread") && mainRs.includes("percent") &&
   mainRs.includes("cancel") && mainRs.includes("sha256_of") && mainRs.includes("旧版继续可用"));
 check("install relaunches app, logs outcome, failure keeps old",
-  mainRs.includes("UAC_UPDATE_LOG") && mainRs.includes("Start-Process $env:UAC_EXE") &&
+  mainRs.includes("UAC_UPDATE_LOG") && mainRs.includes("Start-Process $target") &&
   mainRs.includes("ALWAYS relaunches"));
 check("frontend auto check+download, ready prompt, cancel",
   indexHtml.includes("start_update_download") && indexHtml.includes("cancel_update_download") &&
@@ -278,6 +278,27 @@ check("no OCR identity guessing (manual confirm only)",
 check("ci-virtual asserts identity migration + dynamic next version",
   read("tests/ci-virtual.ps1").includes("identity migration")
   && read("tests/ci-virtual.ps1").includes("[int]$vp[2] + 1"));
+
+// 11. Updater installs to CURRENT exe dir (v0.4.14 real-machine root
+// cause: /S alone landed on C: default while E: exe relaunched old).
+check("silent update uses /D=current dir, raw unquoted, verified mtime",
+  mainRs.includes("spawn_silent_update") && mainRs.includes("'/S /D='")
+  && mainRs.includes("UAC_INSTALL_DIR") && mainRs.includes("updated=")
+  && !mainRs.includes("ArgumentList '/S'"));
+check("both update paths share the fixed updater",
+  (mainRs.match(/spawn_silent_update\(&/g) || []).length >= 2);
+check("fallback relaunches new dir exe + result surfaced in UI",
+  mainRs.includes("UAC_FALLBACK_DIR") && mainRs.includes("last_update_result")
+  && indexHtml.includes('invoke("last_update_result")'));
+check("manual installer prefers existing E: location (NSIS hook)",
+  read("src-tauri/installer-hooks.nsh").includes("E:\\muse\\ShanshuiDispatch-windows")
+  && read("src-tauri/tauri.conf.json").includes("installer-hooks.nsh"));
+check("downloaded installer cleaned up, not left on C:",
+  mainRs.includes("Remove-Item $env:UAC_SETUP")
+  && !mainRs.includes('temp_dir().join("shanshui-dispatch-update.exe")'));
+check("ci-virtual non-default-dir update case (E: shape)",
+  read("tests/ci-virtual.ps1").includes("old-place")
+  && read("tests/ci-virtual.ps1").includes("non-default dir exe overwritten"));
 
 if (fails.length) {
   console.error(`\nRELEASE GATE FAILED (${fails.length}):\n- ` + fails.join("\n- "));
