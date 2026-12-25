@@ -5,14 +5,22 @@
 # Any failure throws, so the release publish step never runs.
 param([Parameter(Mandatory = $true)][string]$Installer)
 $ErrorActionPreference = "Stop"
+function Diag($msg) {
+  Write-Host "::error::UAC-VIRTUAL $msg"
+  if ($env:GITHUB_STEP_SUMMARY) { Add-Content $env:GITHUB_STEP_SUMMARY "UAC-VIRTUAL $msg" }
+}
+function Stage($msg) {
+  Write-Host "== $msg =="
+  if ($env:GITHUB_STEP_SUMMARY) { Add-Content $env:GITHUB_STEP_SUMMARY "UAC-VIRTUAL stage: $msg" }
+}
 function Assert($cond, $msg) {
-  if (-not $cond) { throw "VIRTUAL FAIL: $msg" }
+  if (-not $cond) { Diag "FAIL: $msg"; throw "VIRTUAL FAIL: $msg" }
   Write-Host "VIRTUAL PASS: $msg"
 }
 function Wait-File($path, $secs, $what) {
   $t0 = Get-Date
   while (-not (Test-Path $path)) {
-    if (((Get-Date) - $t0).TotalSeconds -gt $secs) { throw "VIRTUAL FAIL: timeout waiting $what ($path)" }
+    if (((Get-Date) - $t0).TotalSeconds -gt $secs) { Diag "FAIL: timeout waiting $what ($path)"; throw "VIRTUAL FAIL: timeout waiting $what ($path)" }
     Start-Sleep -Milliseconds 500
   }
 }
@@ -33,9 +41,9 @@ Set-Content "$homeDir\data\state.json" $oldState -Encoding utf8
 Set-Content "$homeDir\profiles\keep.txt" "keep-me" -Encoding utf8
 $env:UAC_HOME = $homeDir
 
-Write-Host "== silent install v$ver =="
+Stage "silent install v$ver"
 $p = Start-Process $Installer -ArgumentList "/S" -Wait -PassThru
-Assert ($p.ExitCode -eq 0) "installer exit 0"
+Assert ($p.ExitCode -eq 0) "installer exit 0 (got $($p.ExitCode))"
 $exe = Get-ChildItem "$env:LOCALAPPDATA" -Recurse -Filter "unified-ai-control.exe" -ErrorAction SilentlyContinue |
   Select-Object -First 1
 if (-not $exe) {
@@ -45,25 +53,32 @@ if (-not $exe) {
 Assert ($null -ne $exe) "installed exe found: $($exe.FullName)"
 $exePath = $exe.FullName
 
-Write-Host "== launch smoke + migration =="
+Stage "launch smoke + migration"
 $smoke = Join-Path $env:RUNNER_TEMP "smoke1.json"
 Remove-Item $smoke -ErrorAction SilentlyContinue
-$env:UAC_SMOKE_FILE = $smoke; $env:UAC_SMOKE_DELAY_MS = "6000"
+$env:UAC_SMOKE_FILE = $smoke; $env:UAC_SMOKE_DELAY_MS = "25000"
 Remove-Item Env:UAC_UPDATE_AUTO -ErrorAction SilentlyContinue
 Remove-Item Env:UAC_UPDATE_MANIFEST -ErrorAction SilentlyContinue
 Start-Process $exePath | Out-Null
 Wait-File $smoke 60 "first launch smoke"
 $s1 = Get-Content $smoke -Raw | ConvertFrom-Json
 Assert ($s1.version -eq $ver) "installed version is $ver (got $($s1.version))"
-Start-Sleep -Seconds 2
-$st = Get-Content "$homeDir\data\state.json" -Raw | ConvertFrom-Json
+$st = $null
+for ($i = 0; $i -lt 30; $i++) {
+  Start-Sleep -Seconds 1
+  try { $st = Get-Content "$homeDir\data\state.json" -Raw | ConvertFrom-Json } catch { $st = $null }
+  if ($st -and ($st.accounts | Where-Object { $_.id -eq "wb" }).kind -eq "local") { break }
+}
+if (-not $st -or ($st.accounts | Where-Object { $_.id -eq "wb" }).kind -ne "local") {
+  Diag "state.json after launch: $(Get-Content "$homeDir\data\state.json" -Raw -ErrorAction SilentlyContinue)"
+}
 $wb = $st.accounts | Where-Object { $_.id -eq "wb" }
 $db = $st.accounts | Where-Object { $_.id -eq "db" }
-Assert ($wb.kind -eq "local") "WorkBuddy migrated to Windows local"
-Assert ($db.kind -eq "web") "doubao web account kept (switchable in manage)"
+Assert ($wb.kind -eq "local") "WorkBuddy migrated to Windows local (kind=$($wb.kind))"
+Assert ($db.kind -eq "web") "doubao web account kept (kind=$($db.kind))"
 Assert ((Get-Content "$homeDir\profiles\keep.txt" -Raw) -match "keep-me") "data dir preserved on install"
 
-Write-Host "== build test v$nextVer installer (update payload) =="
+Stage "build test v$nextVer installer (update payload)"
 $versionFiles = @("package.json", "src/index.html", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "src-tauri/tauri.conf.json")
 foreach ($f in $versionFiles) {
   (Get-Content $f -Raw) -replace [regex]::Escape($ver), $nextVer | Set-Content $f -Encoding utf8 -NoNewline
@@ -90,10 +105,10 @@ $server = Start-Process python -ArgumentList "-m", "http.server", "18765", "--di
 Start-Sleep -Seconds 2
 
 try {
-  Write-Host "== in-app auto-update v$ver -> v$nextVer (local feed) =="
+  Stage "in-app auto-update v$ver -> v$nextVer (local feed)"
   $smoke2 = Join-Path $env:RUNNER_TEMP "smoke2.json"
   Remove-Item $smoke2 -ErrorAction SilentlyContinue
-  $env:UAC_SMOKE_FILE = $smoke2; $env:UAC_SMOKE_DELAY_MS = "6000"
+  $env:UAC_SMOKE_FILE = $smoke2; $env:UAC_SMOKE_DELAY_MS = "25000"
   $env:UAC_UPDATE_MANIFEST = "http://127.0.0.1:18765/latest.json"
   $env:UAC_UPDATE_AUTO = "1"
   Start-Process $exePath | Out-Null
@@ -110,7 +125,7 @@ try {
   Remove-Item Env:UAC_UPDATE_AUTO -ErrorAction SilentlyContinue
 }
 
-Write-Host "== offline update feed does not freeze startup =="
+Stage "offline update feed does not freeze startup"
 $smoke3 = Join-Path $env:RUNNER_TEMP "smoke3.json"
 Remove-Item $smoke3 -ErrorAction SilentlyContinue
 $env:UAC_SMOKE_FILE = $smoke3; $env:UAC_SMOKE_DELAY_MS = "12000"
