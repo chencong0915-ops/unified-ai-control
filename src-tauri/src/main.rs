@@ -1593,8 +1593,10 @@ mod tests {
     #[test]
     #[cfg(windows)]
     fn local_app_detect_open_status() {
-        let src = [r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
-                   r"C:\Windows\System32\cmd.exe"]
+        // cmd.exe copy stays resident; a renamed powershell.exe exits
+        // on its own and races the foreground check (CI #36 flake).
+        let src = [r"C:\Windows\System32\cmd.exe",
+                   r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"]
             .iter().map(PathBuf::from).find(|p| p.exists());
         let src = match src { Some(s) => s, None => { diag("no fake-app source exe"); return; } };
         let dir = std::env::temp_dir().join("uac-fakewb");
@@ -1631,8 +1633,14 @@ mod tests {
         }
         check(st.known && st.running,
               format!("fake app should be running known={} running={}", st.known, st.running));
-        let again = open_local_app_impl(path)
+        let mut again = open_local_app_impl(path.clone())
             .unwrap_or_else(|e| { diag(&format!("re-open error: {e}")); panic!("re-open: {e}") });
+        for _ in 0..5 {
+            if again.running { break; }
+            std::thread::sleep(std::time::Duration::from_millis(800));
+            again = open_local_app_impl(path.clone())
+                .unwrap_or_else(|e| { diag(&format!("re-open error: {e}")); panic!("re-open: {e}") });
+        }
         check(again.running,
               format!("already-running app should foreground action={}", again.action));
         let mut kill = Command::new("taskkill");

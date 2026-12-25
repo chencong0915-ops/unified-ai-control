@@ -174,7 +174,7 @@ try {
   await sleep(300);
   check("unchecked acceptance cannot close (modal stays)", await ev(
     `!!document.getElementById("accOk")`));
-  await ev(`document.querySelector('[data-acc="0"]').checked=true;document.getElementById("accEvidence").checked=true;document.getElementById("accOk").click()`);
+  await ev(`document.querySelectorAll('[data-acc]').forEach(c=>c.checked=true);document.getElementById("accEvidence").checked=true;document.getElementById("accOk").click()`);
   await sleep(400);
   check("checked acceptance closes task to done column", await ev(
     `document.getElementById("tasks").textContent.includes("已完成")`));

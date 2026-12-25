@@ -111,7 +111,8 @@ export function quotaLevel(a, now = Date.now()) {
 }
 export function buildHandoff({ task, capability, accountName, constraints, evidence, acceptance }) {
   return [
-    "【交接包 · 主号派单】",
+    "【交接包 · 主号派单 · 00总控回执格式】",
+    "门禁: G0需求→G1方案→G2样片(七项验收,connor放行)→G3批量→G4交付;样片未过不批量。",
     "你只执行本交接包的生成/产出动作,不改方向、不另存记忆规矩;有疑问回主号,不自行发挥。",
     "",
     "任务: " + (task || ""),
@@ -511,9 +512,30 @@ export function validateDispatch({ title, acceptance } = {}) {
     return { ok: false, error: "缺验收标准不许派单:先写清做到什么样算过" };
   return { ok: true };
 }
+// Knowledge-base gates (00总控 G0-G4 / 部门01-J01五道门禁 / J02三态 /
+// J06样片七项): video tasks judged on the seven sample items, other
+// tasks on the equivalent list; custom acceptance lines append.
+export const SAMPLE_SEVEN = ["主体身份","关键动作","空间关系","连续性","商业信息","技术质量","声音口型"];
+export const EQUIV_FIVE = ["需求对齐","方案成立","样例质量","批量一致性","交付完整"];
 export function acceptanceItems(task) {
-  const items = String(task?.acceptance || "").split(/[\n;；]/).map(x => x.trim()).filter(Boolean);
-  return items.length ? items : ["达到验收标准"];
+  const base = task?.capability === "生视频" ? SAMPLE_SEVEN : EQUIV_FIVE;
+  const custom = String(task?.acceptance || "").split(/[\n;；]/).map(x => x.trim()).filter(Boolean);
+  return [...base, ...custom.filter(x => !base.includes(x))];
+}
+export function gateOf(task) {
+  if (!task) return "G0需求";
+  if (task.gate) return task.gate;
+  return { pending:"G0需求", queued:"G1方案", running:"G2样片", blocked:"G2样片",
+    review:"G2样片待判", done:"G4交付" }[task.status] || "G2样片";
+}
+export function outerState(task) {
+  if (!task || task.status === "pending") return "开始创作";
+  return task.status === "done" ? "结束创作" : "进行创作";
+}
+export function validateBatch(batchN, samplePassed) {
+  if (batchN > 1 && !samplePassed)
+    return { ok: false, error: "G3批量门禁:样片未过七项验收(connor放行)不许批量,先单发样片" };
+  return { ok: true };
 }
 export function canCloseTask(task, checked, evidenceSeen) {
   if (!task || task.status !== "review")

@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, isHttpUrl, clampQuota, normalizeState, localDateStr, quotaLevel, encryptBackup, decryptBackup, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, parseResultFiles, attachResults, healthIssues, classifyQuotaFailure, grabSummaryText, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, isLocalAccount, accountKind, localAccountLabel, isLocalAppPath, LOCAL_APP_HINTS, updateButtonLabel, identityLabel, identityStatusOf, verifyIdentity, markIdentityMismatch, swapAccountIdentity, renameAccountIdentity, pickReviewer, validateDispatch, acceptanceItems, canCloseTask, buildReviewHandoff, parseReturnPack, reworkTask } from "../src/logic.js";
+import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, isHttpUrl, clampQuota, normalizeState, localDateStr, quotaLevel, encryptBackup, decryptBackup, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, parseResultFiles, attachResults, healthIssues, classifyQuotaFailure, grabSummaryText, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, isLocalAccount, accountKind, localAccountLabel, isLocalAppPath, LOCAL_APP_HINTS, updateButtonLabel, identityLabel, identityStatusOf, verifyIdentity, markIdentityMismatch, swapAccountIdentity, renameAccountIdentity, pickReviewer, validateDispatch, acceptanceItems, canCloseTask, buildReviewHandoff, parseReturnPack, reworkTask, gateOf, outerState, validateBatch, SAMPLE_SEVEN } from "../src/logic.js";
 const acc = defaultAccounts();
 let n = 0; const ok = (name, fn) => { fn(); n++; console.log("PASS", name); };
 ok("video routes to muse sub accounts first", () => {
@@ -433,10 +433,11 @@ ok("no acceptance, no close; checklist + evidence gate",()=>{
   const t={status:"running",acceptance:"脸不漂;台词对"};
   assert.equal(canCloseTask(t,[true,true],true).ok,false);
   t.status="review";
+  const full=acceptanceItems(t).map(()=>true);
   assert.equal(canCloseTask(t,[true,false],true).ok,false);
-  assert.equal(canCloseTask(t,[true,true],false).ok,false);
-  assert.equal(canCloseTask(t,[true,true],true).ok,true);
-  assert.deepEqual(acceptanceItems(t),["脸不漂","台词对"]);
+  assert.equal(canCloseTask(t,full,false).ok,false);
+  assert.equal(canCloseTask(t,full,true).ok,true);
+  assert.ok(acceptanceItems(t).includes("脸不漂"));
 });
 ok("review handoff + return pack four parts",()=>{
   const t={title:"镜5",accountName:"胡政翰",reviewerName:"ChatGPT",acceptance:"脸不漂",result:"E:/out.mp4"};
@@ -454,6 +455,17 @@ ok("rework keeps version history + opinion + reviewer",()=>{
   assert.equal(r.reviewerName,"ChatGPT"); assert.equal(r.history.length,1);
   assert.equal(r.history[0].opinion,"手不对,重做");
   assert.ok(r.handoff.includes("审查意见"));
+});
+ok("knowledge gates G0-G4 + seven items + batch gate",()=>{
+  assert.equal(SAMPLE_SEVEN.length,7);
+  const v={capability:"生视频",acceptance:"脸不漂",status:"review"};
+  assert.deepEqual(acceptanceItems(v).slice(0,7),SAMPLE_SEVEN);
+  assert.equal(gateOf(v),"G2样片待判"); assert.equal(outerState(v),"进行创作");
+  assert.equal(outerState({status:"done"}),"结束创作");
+  assert.equal(validateBatch(5,false).ok,false);
+  assert.match(validateBatch(5,false).error,/G3批量门禁/);
+  assert.equal(validateBatch(5,true).ok,true);
+  assert.equal(validateBatch(1,false).ok,true);
 });
 console.log("ALL TESTS PASS", n);
 // Release gate (version drift / ASCII installer / update+migration safeguards).

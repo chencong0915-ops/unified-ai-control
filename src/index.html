@@ -184,7 +184,7 @@ body.dark .board .col{background:#273449}.wall{display:grid;grid-template-column
 
 <script src="./vendor/tesseract.min.js"></script>
 <script type="module">
-import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, normalizeState, isHttpUrl, clampQuota, localDateStr, parseQuotaText, parseApiQuota, formatQuota, compareVersion, QUOTA_DEFAULTS, quotaLevel, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, attachResults, healthIssues, quotaAlerts, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, encryptBackup, decryptBackup, bytesToB64, b64ToBytes, accountAvatarLabel, isAvatarDataUrl, squareCrop, classifyQuotaFailure, grabSummaryText, acceptQuota , isLocalAccount, accountKind, LOCAL_APP_HINTS, localAccountLabel, isLocalAppPath, updateButtonLabel, identityLabel, identityStatusOf, verifyIdentity, markIdentityMismatch, swapAccountIdentity, renameAccountIdentity, TASK_STAGES, pickReviewer, validateDispatch, acceptanceItems, canCloseTask, buildReviewHandoff, parseReturnPack, reworkTask } from "./logic.js";
+import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, normalizeState, isHttpUrl, clampQuota, localDateStr, parseQuotaText, parseApiQuota, formatQuota, compareVersion, QUOTA_DEFAULTS, quotaLevel, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, attachResults, healthIssues, quotaAlerts, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, encryptBackup, decryptBackup, bytesToB64, b64ToBytes, accountAvatarLabel, isAvatarDataUrl, squareCrop, classifyQuotaFailure, grabSummaryText, acceptQuota , isLocalAccount, accountKind, LOCAL_APP_HINTS, localAccountLabel, isLocalAppPath, updateButtonLabel, identityLabel, identityStatusOf, verifyIdentity, markIdentityMismatch, swapAccountIdentity, renameAccountIdentity, TASK_STAGES, pickReviewer, validateDispatch, acceptanceItems, canCloseTask, buildReviewHandoff, parseReturnPack, reworkTask, gateOf, outerState, validateBatch } from "./logic.js";
 const T = window.__TAURI__?.core;
 const invoke = async (cmd, args) => { if (!T) throw new Error("browser-preview"); return T.invoke(cmd, args); };
 let state = { accounts: defaultAccounts(), tasks: [], platforms: PLATFORMS, ui: { leftCollapsed: false, rightCollapsed: false }, queueDir: "E:\\muse\\agent-queue", current: "muse-main" };
@@ -270,7 +270,7 @@ function render(){
   const shown = searchAll([],state.tasks,_q).tasks.filter(t => tf==="all" ? true : tf==="running" ? (t.status==="running"||t.status==="queued"||t.status==="blocked"||t.status==="pending") : t.status===tf);
   const card = t => `
     <div class="task"><div class="t"><span>${esc(t.title)}</span><span class="pill ${t.status}">${TASK_STAGES[t.status]||t.status}</span></div>
-    <div class="sub">${esc(t.capability)} · 谁干:${esc(t.accountName)} · 谁审:${esc(t.reviewerName||"未指定")}<br>${esc((t.createdAt||"").replace("T"," ").slice(0,16))}${t.version?" · v"+t.version:""}${t.result?"<br>结果: "+esc(t.result):""}${(t.results||[]).map(r=>"<br>📁 "+esc(r.path)).join("")}</div>
+    <div class="sub"><span class="tag">${esc(gateOf(t))}</span> ${esc(outerState(t))} · ${esc(t.capability)} · 谁干:${esc(t.accountName)} · 谁审:${esc(t.reviewerName||"未指定")}<br>${esc((t.createdAt||"").replace("T"," ").slice(0,16))}${t.version?" · v"+t.version:""}${t.result?"<br>结果: "+esc(t.result):""}${(t.results||[]).map(r=>"<br>📁 "+esc(r.path)).join("")}</div>
     <div class="acts">
       <button data-act="copy" data-id="${esc(t.id)}">复制交接包</button>
       <button data-act="goto" data-id="${esc(t.id)}">切到账号</button>
@@ -701,7 +701,7 @@ function openNewTask(){
   openModal(`<h2>新建派单指令</h2>
     <div class="steps"><span class="on">1 选能力</span><span>2 写任务</span><span>3 确认派单</span></div>
     <label>任务模板(一键套)</label><select id="tTpl"><option value="">不套模板</option>${(state.templates||[]).map(t=>`<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("")}</select><label>批量派单数量(多镜分三号,1=单发)</label><input id="tBatch" type="number" min="1" max="30" value="1"><label>能力(自动路由:生视频三副号轮流,生图/写文谁空谁接)</label><select id="tCap">${CAPABILITIES.filter(c=>c!=="主控").map(c=>`<option>${c}</option>`).join("")}</select>
-    <label>任务标题</label><input id="tTitle" placeholder="如 镜5生成一条">
+    <label style="display:block"><input type="checkbox" id="tSamplePassed"> 样片已过七项验收(connor放行)——批量派单必填,G3门禁</label><label>任务标题</label><input id="tTitle" placeholder="如 镜5生成一条">
     <label>任务说明</label><textarea id="tBody" placeholder="要产出什么,写具体"></textarea>
     <label>约束/规矩摘录(可空,默认带主号规矩)</label><textarea id="tCons" style="min-height:52px"></textarea>
     <label>验收标准</label><input id="tAcc" placeholder="如 5秒竖屏,脸不漂,回主号验收">
@@ -721,6 +721,8 @@ function openNewTask(){
     const v = validateDispatch({ title, acceptance: $("tAcc").value });
     if (!v.ok) return toast(v.error);
     const batchN = Math.max(1, Math.min(30, Number($("tBatch").value)||1));
+    const bv = validateBatch(batchN, $("tSamplePassed").checked);
+    if (!bv.ok) return toast(bv.error);
     if (batchN > 1) {
       const plan = batchPlan(state.accounts, cap, batchN, state.tasks);
       if (!plan.length) return toast("没有可用账号批量派单");
@@ -732,7 +734,7 @@ function openNewTask(){
         state.tasks.push({ id: slugId("task"), title: ti, capability: cap, accountId: acct.id,
           accountName: acct.name, status: acct.platform==="codex"?"queued":"running",
           createdAt: new Date().toISOString(), handoff, result:"", results:[], version:1,
-          acceptance: $("tAcc").value.trim(),
+          acceptance: $("tAcc").value.trim(), gate: "G3批量",
           reviewerId: (pickReviewer(state.accounts, acct.id)||{}).id || "",
           reviewerName: (pickReviewer(state.accounts, acct.id)||{}).name || "" });
         packs.push("【"+ti+" → "+acct.name+"】\n"+handoff);
@@ -751,7 +753,7 @@ function openNewTask(){
     const task = { id: slugId("task"), title, capability: cap, accountId: acct.id,
       accountName: acct.name, status: acct.platform === "codex" ? "queued" : "running",
       createdAt: new Date().toISOString(), handoff, result: "",
-      acceptance: $("tAcc").value.trim(),
+      acceptance: $("tAcc").value.trim(), gate: "G2样片",
       reviewerId: (pickReviewer(state.accounts, acct.id)||{}).id || "",
       reviewerName: (pickReviewer(state.accounts, acct.id)||{}).name || "" };
     state.tasks.push(task); save(); render();
@@ -802,14 +804,18 @@ function openAccept(t){
     <p class="hint">谁干:${esc(t.accountName)} · 谁审:${esc(t.reviewerName||"未指定")} · v${t.version||1}<br>产出/证据:${esc(t.result||"")}</p>
     ${items.map((x,i)=>`<label style="display:block"><input type="checkbox" data-acc="${i}"> ${esc(x)}</label>`).join("")}
     <label style="display:block"><input type="checkbox" id="accEvidence"> 证据已看</label>
-    <label>审查意见(返工必填)</label><textarea id="accOpinion" placeholder="不合格写清改哪几处"></textarea>
+    <label>结论(三档)</label><select id="accConclusion"><option>通过</option><option>有条件通过</option><option>不通过</option></select><label>审查意见(有条件通过写限制/返工必填)</label><textarea id="accOpinion" placeholder="不合格写清改哪几处"></textarea>
     <div class="foot"><button id="accCancel">取消</button><button id="accRework">不合格,按意见返工</button><button class="primary" id="accOk">验收通过,关单</button></div>`);
   $("accCancel").onclick = closeModal;
   $("accOk").onclick = () => {
     const checked = items.map((_,i)=>document.querySelector(`[data-acc="${i}"]`).checked);
     const r = canCloseTask(t, checked, $("accEvidence").checked);
     if (!r.ok) return toast(r.error);
-    t.status = "done"; t.reviewOpinion = $("accOpinion").value.trim();
+    if ($("accConclusion").value === "不通过") return toast("结论不通过:点「不合格,按意见返工」");
+    if ($("accConclusion").value === "有条件通过" && !$("accOpinion").value.trim())
+      return toast("有条件通过必须写明限制");
+    t.status = "done"; t.gate = "G4交付"; t.conclusion = $("accConclusion").value;
+    t.reviewOpinion = $("accOpinion").value.trim();
     logOp(state,"验收通过关单 "+t.title); save(); render(); closeModal(); toast("验收通过,已关单");
   };
   $("accRework").onclick = async () => {
