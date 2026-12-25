@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, isHttpUrl, clampQuota, normalizeState, localDateStr, quotaLevel, encryptBackup, decryptBackup, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, parseResultFiles, attachResults, healthIssues, classifyQuotaFailure, grabSummaryText, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig } from "../src/logic.js";
+import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, isHttpUrl, clampQuota, normalizeState, localDateStr, quotaLevel, encryptBackup, decryptBackup, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, parseResultFiles, attachResults, healthIssues, classifyQuotaFailure, grabSummaryText, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, isLocalAccount, accountKind, localAccountLabel, isLocalAppPath, LOCAL_APP_HINTS } from "../src/logic.js";
 const acc = defaultAccounts();
 let n = 0; const ok = (name, fn) => { fn(); n++; console.log("PASS", name); };
 ok("video routes to muse sub accounts first", () => {
@@ -302,6 +302,62 @@ ok("legacy fake zero repaired to unknown, confirmed zero stays empty",()=>{
   const st2=normalizeState({accounts:[{id:"y",name:"LibTV",platform:"libtv",capability:"生视频",status:"quota_empty",quota:0,quotaValue:0,quotaText:"0积分",quotaZeroConfirmed:true,quotaAt:new Date().toISOString(),url:"https://www.liblib.tv/"}],current:"y"});
   assert.equal(quotaLevel(st2.accounts.find(v=>v.id==="y")).level,"empty");
   assert.ok(defaultAccounts().every(v=>v.quota===null));
+});
+
+// ---- local Windows apps (v0.4.13) ----
+ok("local defaults: workbuddy/codex local, doubao web until switched",()=>{
+  const a=defaultAccounts();
+  assert.equal(a.find(x=>x.id==="workbuddy-1").kind,"local");
+  assert.equal(a.find(x=>x.id==="codex-local").kind,"local");
+  assert.equal(a.find(x=>x.id==="doubao-video-1").kind,"web");
+  assert.ok(LOCAL_APP_HINTS.workbuddy.includes("workbuddy"));
+  assert.ok(LOCAL_APP_HINTS.doubao.includes("豆包"));
+});
+ok("legacy migration: empty-url workbuddy -> local, doubao web kept, fields preserved",()=>{
+  const st=normalizeState({accounts:[
+    {id:"wb",name:"WorkBuddy",platform:"workbuddy",capability:"写文",status:"quota_empty",quota:0,quotaFail:5,url:"",note:"keep-me"},
+    {id:"db",name:"豆包",platform:"doubao",capability:"生视频",status:"busy",quota:null,url:"https://www.doubao.com/chat/"},
+    {id:"muse-main",name:"Muse主控",platform:"muse",capability:"主控",status:"available",quota:null,url:"https://muse.ai/"},
+  ],current:"wb"});
+  const wb=st.accounts.find(x=>x.id==="wb"), db=st.accounts.find(x=>x.id==="db");
+  assert.equal(wb.kind,"local"); assert.equal(wb.note,"keep-me");
+  assert.equal(wb.quotaFail,0); assert.equal(wb.status,"available");
+  assert.equal(db.kind,"web"); assert.equal(db.url,"https://www.doubao.com/chat/");
+  assert.equal(st.current,"wb");
+});
+ok("doubao switched to local keeps registration, quota unknown never 0",()=>{
+  const st=normalizeState({accounts:[
+    {id:"db",name:"豆包",platform:"doubao",capability:"生视频",status:"available",quota:null,kind:"local",url:"https://www.doubao.com/chat/",localPath:"C:\\Apps\\Doubao\\Doubao.exe"},
+  ],current:"db"});
+  const db=st.accounts.find(x=>x.id==="db");
+  assert.equal(isLocalAccount(db),true);
+  assert.equal(quotaLevel(db).level,"unknown");
+  assert.equal(quotaLevel(db).stale,false);
+  assert.equal(forecastShots(db),null);
+  assert.ok(localAccountLabel(db,true).includes("本地版 · 额度未知 · 运行中"));
+  assert.ok(localAccountLabel(db,false).includes("未运行"));
+  assert.ok(localAccountLabel(db,null).includes("运行状态未知"));
+  assert.ok(!localAccountLabel(db,true).includes("0"));
+});
+ok("local accounts skip health quota issues, routing ignores unknown quota",()=>{
+  const a=defaultAccounts();
+  const wb=a.find(x=>x.id==="workbuddy-1");
+  wb.quotaFail=9; wb.quotaAt="2020-01-01T00:00:00"; wb.quota=0;
+  assert.ok(!healthIssues(a).some(x=>x.id==="workbuddy-1"));
+  assert.equal(routeAccount(a,"写文").id,"workbuddy-1");
+  const db=a.find(x=>x.id==="doubao-video-1");
+  db.kind="local"; db.status="available"; db.quota=0;
+  for(const x of a.filter(x=>x.platform==="muse"&&x.id!=="muse-main")) x.status="busy";
+  assert.equal(routeAccount(a,"生视频").id,"doubao-video-1");
+});
+ok("local path validation: exe/lnk absolute only",()=>{
+  assert.equal(isLocalAppPath("C:\\Program Files\\WorkBuddy\\WorkBuddy.exe"),true);
+  assert.equal(isLocalAppPath("E:\\apps\\豆包.lnk"),true);
+  assert.equal(isLocalAppPath("WorkBuddy.exe"),false);
+  assert.equal(isLocalAppPath("C:\\apps\\run.bat"),false);
+  assert.equal(isLocalAppPath(""),false);
+  assert.equal(accountKind({platform:"antigravity",url:""}),"local");
+  assert.equal(accountKind({platform:"muse",url:"https://muse.ai/"}),"web");
 });
 console.log("ALL TESTS PASS", n);
 // Release gate (version drift / ASCII installer / update+migration safeguards).

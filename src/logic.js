@@ -2,16 +2,55 @@
 export const PLATFORMS = [
   { id: "muse", name: "Muse", short: "M", color: "#1f6feb", url: "https://muse.ai/" },
   { id: "chatgpt", name: "ChatGPT", short: "G", color: "#10a37f", url: "https://chatgpt.com/" },
-  { id: "doubao", name: "豆包", short: "豆", color: "#2b6cb0", url: "https://www.doubao.com/chat/" },
-  { id: "workbuddy", name: "WorkBuddy", short: "W", color: "#6b46c1", url: "" },
-  { id: "codex", name: "Codex", short: "</>", color: "#1a202c", url: "" },
-  { id: "antigravity", name: "反重力", short: "反", color: "#805ad5", url: "" },
+  { id: "doubao", name: "豆包", short: "豆", color: "#2b6cb0", url: "https://www.doubao.com/chat/", localAvailable: true },
+  { id: "workbuddy", name: "WorkBuddy", short: "W", color: "#6b46c1", url: "", localAvailable: true },
+  { id: "codex", name: "Codex", short: "</>", color: "#1a202c", url: "", localAvailable: true },
+  { id: "antigravity", name: "反重力", short: "反", color: "#805ad5", url: "", localAvailable: true },
   { id: "libtv", name: "LibTV", short: "L", color: "#dd6b20", url: "https://www.liblib.tv/" },
   { id: "keling", name: "可灵", short: "灵", color: "#276749", url: "https://klingai.com/" },
   { id: "jimeng", name: "即梦", short: "梦", color: "#b83280", url: "https://jimeng.jianying.com/" },
   { id: "shumiao-api", name: "数苗API", short: "苗", color: "#2c5282", url: "https://agent.open-ai.cc/usage" },
 ];
 export const CAPABILITIES = ["生视频", "生图", "审查", "代码", "写文", "主控"];
+// ---- local Windows apps (v0.4.13) ----
+// Some tools connor uses are Windows desktop apps, not web pages
+// (WorkBuddy, 豆包 desktop). A local account is a launcher entry:
+// click = start the app or bring its window to front; dispatch =
+// copy the handoff, open the app, user pastes and confirms send.
+// Semi-automatic by design: no window embedding, no injection,
+// no cookie reading, no login-state moving. Native apps are usually
+// single-instance/single-login, so one local entry per app; switching
+// accounts inside the app is the app's own job.
+export const LOCAL_PLATFORMS = ["workbuddy", "doubao", "codex", "antigravity"];
+// Keywords for auto-detecting the installed app (Start-menu shortcuts,
+// uninstall registry, common install folders). Matching only; the
+// resolved exe path is whatever detection/picker found on that PC.
+export const LOCAL_APP_HINTS = {
+  workbuddy: ["workbuddy", "work buddy"],
+  doubao: ["doubao", "豆包"],
+  codex: ["codex"],
+  antigravity: ["antigravity", "反重力"],
+};
+export function accountKind(a) {
+  if (!a) return "web";
+  if (a.kind === "local" || a.kind === "web") return a.kind;
+  // Legacy state (pre-0.4.13) has no kind: known local platforms with
+  // no web url were placeholders for desktop apps -> local. 豆包 legacy
+  // accounts keep their web url and stay web until switched by hand.
+  if (!a.url && LOCAL_PLATFORMS.includes(a.platform)) return "local";
+  return "web";
+}
+export function isLocalAccount(a) { return accountKind(a) === "local"; }
+export function isLocalAppPath(p) {
+  return typeof p === "string" && /^[A-Za-z]:\\/.test(p.trim()) &&
+    /\.(exe|lnk)$/i.test(p.trim());
+}
+// One-line label for local accounts. Quota is never grabbed for a
+// desktop app, so it stays "未知" -- never a fake 0.
+export function localAccountLabel(a, running) {
+  const run = running === true ? "运行中" : running === false ? "未运行" : "运行状态未知";
+  return "本地版 · 额度未知 · " + run;
+}
 // Preferred platform order per capability (commander routing).
 export const ROUTE_PREF = {
   "生视频": ["muse", "libtv", "keling", "jimeng", "doubao"],
@@ -27,9 +66,9 @@ export function defaultAccounts() {
     { id: "muse-hu-yijun", platform: "muse", name: "胡怡君", capability: "生视频", status: "available", quota: null, quotaAt: "", pinned: false, url: "https://muse.ai/" },
     { id: "muse-gao-zhenghan", platform: "muse", name: "高政翰", capability: "生视频", status: "available", quota: null, quotaAt: "", pinned: false, url: "https://muse.ai/" },
     { id: "chatgpt-review-1", platform: "chatgpt", name: "ChatGPT", capability: "审查", status: "available", quota: null, quotaAt: "", pinned: false, url: "https://chatgpt.com/" },
-    { id: "doubao-video-1", platform: "doubao", name: "豆包", capability: "生视频", status: "busy", quota: null, quotaAt: "", pinned: false, url: "https://www.doubao.com/chat/" },
-    { id: "workbuddy-1", platform: "workbuddy", name: "WorkBuddy", capability: "写文", status: "available", quota: null, quotaAt: "", pinned: false, url: "" },
-    { id: "codex-local", platform: "codex", name: "Codex", capability: "代码", status: "available", quota: null, quotaAt: "", pinned: false, url: "" },
+    { id: "doubao-video-1", platform: "doubao", name: "豆包", capability: "生视频", status: "busy", quota: null, quotaAt: "", pinned: false, kind: "web", url: "https://www.doubao.com/chat/", localPath: "", localName: "" },
+    { id: "workbuddy-1", platform: "workbuddy", name: "WorkBuddy", capability: "写文", status: "available", quota: null, quotaAt: "", pinned: false, kind: "local", url: "", localPath: "", localName: "" },
+    { id: "codex-local", platform: "codex", name: "Codex", capability: "代码", status: "available", quota: null, quotaAt: "", pinned: false, kind: "local", url: "", localPath: "", localName: "" },
   ];
 }
 // Route: capability match, never the master account, skip offline/quota-empty,
@@ -37,7 +76,8 @@ export function defaultAccounts() {
 export function routeAccount(accounts, capability, tasks = []) {
   const pref = ROUTE_PREF[capability] || [];
   const usable = a => a.id !== "muse-main" && a.status !== "offline" &&
-    a.status !== "quota_empty" && ((a.quota ?? 100) > 0 || (a.quotaValue ?? 0) > 0);
+    a.status !== "quota_empty" &&
+    (isLocalAccount(a) || (a.quota ?? 100) > 0 || (a.quotaValue ?? 0) > 0);
   let pool = accounts.filter(a => a.capability === capability && usable(a));
   // Fallback: image/writing/review go to whichever sub account is idle
   // (three Muse sub accounts are video-first, but cover other work when free).
@@ -58,6 +98,7 @@ export function routeAccount(accounts, capability, tasks = []) {
 // Quota traffic light for the account list + low-quota warning.
 // level: ok | low | empty | unknown ; stale = not grabbed in 2h.
 export function quotaLevel(a, now = Date.now()) {
+  if (isLocalAccount(a)) return { level: "unknown", stale: false, local: true };
   const stale = !a.quotaAt || (now - new Date(a.quotaAt).getTime() > 2 * 3600 * 1000);
   if (a.quotaValue === 0 && !a.quotaZeroConfirmed) return { level: "unknown", stale }; // legacy fake zero
   if (a.status === "quota_empty" || a.quotaValue === 0) return { level: "empty", stale };
@@ -128,8 +169,23 @@ export function normalizeState(raw, fallback) {
     ? s.accounts : base.accounts;
   let platforms = Array.isArray(s.platforms) && s.platforms.length && s.platforms.every(p => p && p.id && p.name)
     ? s.platforms : base.platforms;
-  for (const p of PLATFORMS) if (!platforms.some(x => x.id === p.id)) platforms = [...platforms, p];
+  for (const p of PLATFORMS) {
+    const ex = platforms.find(x => x.id === p.id);
+    if (!ex) platforms = [...platforms, p];
+    else if (p.localAvailable && !ex.localAvailable) ex.localAvailable = true;
+  }
   for (const a of accounts) {
+    // v0.4.13 local-app migration: stamp kind, keep every other field
+    // (name/status/url/quota) untouched so existing logins and records
+    // survive. WorkBuddy/Codex/反重力 empty-url placeholders become
+    // local; 豆包 stays web until switched in account management.
+    a.kind = accountKind(a);
+    if (typeof a.localPath !== "string") a.localPath = "";
+    if (typeof a.localName !== "string") a.localName = "";
+    if (a.kind === "local") {
+      a.quotaFail = 0; a.quotaError = ""; a.quotaErrorKind = "";
+      if (a.status === "quota_empty") a.status = "available";
+    }
     if (a.quotaUrl === undefined) a.quotaUrl = "";
     if (a.quotaText === undefined) a.quotaText = "";
     if (a.quotaSource === undefined) a.quotaSource = "";
@@ -380,6 +436,7 @@ export function healthIssues(accounts, now=Date.now()){
     if(a.id==="muse-main") continue;
     const parts=[];
     if(a.status==="offline") parts.push("离线");
+    if(isLocalAccount(a)){ if(parts.length) out.push({id:a.id,name:a.name,issue:parts.join(";")}); continue; }
     if((a.quotaFail||0)>=2) parts.push("额度连续抓取失败"+a.quotaFail+"次:"+quotaFailLabel(a));
     const q=quotaLevel(a,now);
     if(q.level==="empty") parts.push("额度已完");
@@ -401,6 +458,7 @@ export function grabSummaryText(results){
 // per-shot cost estimate: points accounts use costPerShot, percent accounts
 // assume 1 shot ~= 5% unless history says otherwise (labelled estimate in UI)
 export function forecastShots(a, costPerShot=70){
+  if(isLocalAccount(a)) return null;
   if(a.quotaValue!=null && a.quotaUnit==="points") return Math.floor(a.quotaValue/Math.max(1,costPerShot));
   if(a.quota!=null) return Math.floor(a.quota/5);
   return null;

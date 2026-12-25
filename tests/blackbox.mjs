@@ -109,6 +109,41 @@ try {
   check("rails expand back", await ev(
     `!document.getElementById("leftBar").classList.contains("collapsed")`));
 
+
+  // Local Windows apps (v0.4.13): WorkBuddy local by default, quota unknown
+  check("workbuddy shown as Windows local, quota unknown not 0", await ev(
+    `(()=>{const t=document.querySelector('[data-acct="workbuddy-1"]')?.textContent||"";
+      return t.includes("Windows本地版")&&t.includes("本地版 · 额度未知")&&!t.includes("额度 0")})()`),
+    await ev(`document.querySelector('[data-acct="workbuddy-1"]')?.textContent`));
+  await ev(`document.querySelector('[data-acct="workbuddy-1"]').click()`);
+  await sleep(400);
+  check("clicking local account shows launcher panel", await ev(
+    `(()=>{const t=document.getElementById("placeholder").textContent;
+      return t.includes("Windows 本地版")&&t.includes("半自动")&&t.includes("单实例单登录")
+        &&!!document.getElementById("localOpen")&&!!document.getElementById("localDetect")
+        &&!!document.getElementById("localPick")})()`),
+    await ev(`document.getElementById("placeholder").textContent.slice(0,160)`));
+  await ev(`document.getElementById("btnAddAcct").click()`);
+  await sleep(300);
+  check("add account offers web/local kind", await ev(
+    `(()=>{const k=document.getElementById("fKind");
+      return !!k&&[...k.options].some(o=>o.value==="local")&&!!document.getElementById("fDetect")})()`));
+  await ev(`document.getElementById("fPlat").value="doubao";document.getElementById("fPlat").dispatchEvent(new Event("change"))`);
+  await sleep(200);
+  check("doubao add defaults to local kind", await ev(
+    `document.getElementById("fKind").value==="local"&&document.getElementById("fLocalRow").style.display!=="none"`));
+  await ev(`document.getElementById("fCancel").click()`);
+  await sleep(200);
+  await ev(`document.getElementById("btnManage").click()`);
+  await sleep(300);
+  check("manage modal can switch doubao web/local + bind exe", await ev(
+    `(()=>{const k=document.querySelector('[data-kind="doubao-video-1"]');
+      return !!k&&k.value==="web"&&!!document.querySelector('[data-localpath="doubao-video-1"]')
+        &&!!document.querySelector('[data-localdetect="workbuddy-1"]')
+        &&!!document.querySelector('[data-localpick="workbuddy-1"]')})()`));
+  await ev(`document.getElementById("mCancel").click()`);
+  await sleep(200);
+
   // Dispatch: open new-task, preview routing, create task
   await ev(`document.getElementById("newTask")?.click() || [...document.querySelectorAll("button")].find(b=>b.textContent.includes("派单"))?.click()`);
   await sleep(400);

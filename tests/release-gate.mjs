@@ -176,6 +176,41 @@ check("frontend update check has timeout + reentry guard",
 check("auto update check every 30min not 6h",
   indexHtml.includes("30 * 60 * 1000") && !indexHtml.includes("6 * 60 * 60 * 1000"));
 
+
+// ---- 8. Local Windows apps (v0.4.13: WorkBuddy/豆包 desktop) ----
+// Commands must be async off main thread with hard timeouts (same
+// anti-freeze rule), detection read-only, no embedding/injection.
+const logicJs = read("src/logic.js");
+for (const cmd of ["detect_local_apps","pick_local_app","open_local_app","local_app_status"])
+  check(`local command ${cmd} is async off main thread`,
+    mainRs.includes(`async fn ${cmd}(`) && mainRs.includes(`${cmd}_impl`)
+    && (mainRs.includes(cmd + ",") || mainRs.includes(cmd + "\n")));
+check("local detection scans start menu + uninstall registry read-only",
+  mainRs.includes("Start Menu") && mainRs.includes("CurrentVersion\\Uninstall")
+  && mainRs.includes("WScript.Shell"));
+check("local open foregrounds running app, launches otherwise",
+  mainRs.includes("AppActivate") && mainRs.includes("Start-Process")
+  && mainRs.includes("launched-existing"));
+check("local picker is native file dialog for exe/lnk",
+  mainRs.includes("OpenFileDialog") && mainRs.includes("*.exe;*.lnk"));
+check("local paths passed via env, not script string building",
+  mainRs.includes("UAC_LOCAL_PATH") && mainRs.includes("UAC_LOCAL_KEYWORDS"));
+check("no window embedding / injection for local apps",
+  !mainRs.includes("SetParent(") && !indexHtml.includes("SetParent("));
+check("frontend local kind + semi-auto wording present",
+  indexHtml.includes("Windows 本地版") && indexHtml.includes("半自动")
+  && indexHtml.includes('invoke("open_local_app"')
+  && indexHtml.includes('invoke("detect_local_apps"')
+  && indexHtml.includes('invoke("pick_local_app"'));
+check("quota grab skips local accounts",
+  indexHtml.includes("!isLocalAccount(a) && (a.url || a.apiKey)")
+  && logicJs.includes('isLocalAccount(a)) return { level: "unknown"'));
+check("local migration: workbuddy local, doubao switchable",
+  logicJs.includes("LOCAL_PLATFORMS") && logicJs.includes("localAccountLabel")
+  && indexHtml.includes("data-kind") && indexHtml.includes("data-localpath"));
+check("single-instance limit stated in UI",
+  indexHtml.includes("单实例单登录"));
+
 // ---- 5. Optional live update-chain check (--online) ----
 if (process.argv.includes("--online")) {
   const { createHash } = await import("node:crypto");

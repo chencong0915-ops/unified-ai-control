@@ -918,6 +918,228 @@ fn restore_archive_impl(b64: String) -> Result<(), String> {
 }
 
 
+// ---- local Windows apps (v0.4.13) ----
+// WorkBuddy / 豆包 desktop etc. are native Windows apps, not web pages.
+// A local account launches the app or brings its window to front;
+// dispatch copies the handoff and opens the app, the user pastes and
+// confirms send (semi-automatic, labelled as such in the UI).
+// No window embedding (SetParent), no injection, no cookie reading,
+// no login-state moving. Detection is read-only: Start-menu shortcuts,
+// uninstall registry, common install folders. Every command is async
+// + spawn_blocking + hard timeout, same anti-freeze rule as v0.4.12:
+// nothing here may ever run on the main thread.
+#[derive(serde::Serialize)]
+struct LocalApp { name: String, path: String, source: String }
+#[derive(serde::Serialize)]
+struct LocalOpenResult { action: String, running: bool }
+#[derive(serde::Serialize)]
+struct LocalStatus { running: bool, known: bool }
+
+fn powershell_out(script: &str, envs: &[(&str, &str)], secs: u64) -> Result<String, String> {
+    let full = format!(
+        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; {}",
+        script);
+    let mut cmd = Command::new("powershell");
+    cmd.args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &full]);
+    for (k, v) in envs { cmd.env(k, v); }
+    run_out_t(cmd, None, secs)
+}
+fn valid_local_path(path: &str) -> Result<PathBuf, String> {
+    let p = PathBuf::from(path.trim());
+    let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if !p.is_absolute() || (ext != "exe" && ext != "lnk") {
+        return Err("本地应用路径必须是 .exe 或 .lnk 的完整路径".to_string());
+    }
+    if !p.exists() {
+        return Err(format!("找不到这个应用文件(可能已移动/卸载): {}", path.trim()));
+    }
+    Ok(p)
+}
+
+#[tauri::command]
+async fn detect_local_apps(keywords: Vec<String>) -> Result<Vec<LocalApp>, String> {
+    tauri::async_runtime::spawn_blocking(move || detect_local_apps_impl(keywords))
+        .await.map_err(|e| e.to_string())?
+}
+fn detect_local_apps_impl(keywords: Vec<String>) -> Result<Vec<LocalApp>, String> {
+    let kws: Vec<String> = keywords.iter()
+        .map(|k| k.trim().replace('|', "").chars().take(40).collect::<String>())
+        .filter(|k| !k.is_empty()).take(8).collect();
+    if kws.is_empty() { return Err("no keywords".to_string()); }
+    // Read-only scan. Paths/names go through env vars, never string-built
+    // into the script, so Chinese paths and quotes cannot break/inject.
+    let script = r#"
+$ErrorActionPreference='SilentlyContinue'
+$kws = $env:UAC_LOCAL_KEYWORDS -split '\|' | Where-Object { $_ }
+function Hit($s){ if(-not $s){return $false}; foreach($k in $kws){ if($s.ToLower().Contains($k.ToLower())){return $true} }; return $false }
+$seen=@{}; $out=@()
+function Add-App($name,$path,$source){
+  if(-not $path){return}
+  $path=([string]$path).Trim().Trim('"')
+  if($path -notmatch '\.(exe|lnk)$'){return}
+  if(-not (Test-Path -LiteralPath $path)){return}
+  $key=$path.ToLower(); if($seen.ContainsKey($key)){return}; $seen[$key]=$true
+  $script:out += [pscustomobject]@{name=([string]$name);path=$path;source=$source}
+}
+# 1) Start-menu shortcuts (per-user + all-users), resolve .lnk target
+$ws = New-Object -ComObject WScript.Shell
+foreach($root in @("$env:APPDATA\Microsoft\Windows\Start Menu\Programs","$env:ProgramData\Microsoft\Windows\Start Menu\Programs")){
+  if(-not (Test-Path $root)){continue}
+  Get-ChildItem -LiteralPath $root -Recurse -Filter *.lnk -ErrorAction SilentlyContinue | ForEach-Object {
+    try{ $t=$ws.CreateShortcut($_.FullName).TargetPath }catch{ $t='' }
+    if((Hit $_.BaseName) -or (Hit $t)){ Add-App $_.BaseName $t '开始菜单' }
+  }
+}
+# 2) Uninstall registry (read-only)
+foreach($rk in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+                  'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+                  'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')){
+  Get-ItemProperty $rk -ErrorAction SilentlyContinue | ForEach-Object {
+    if(-not (Hit $_.DisplayName)){return}
+    $icon=([string]$_.DisplayIcon) -replace ',\d+$',''
+    if($icon -match '\.exe$'){ Add-App $_.DisplayName $icon '已安装程序' }
+    elseif($_.InstallLocation -and (Test-Path $_.InstallLocation)){
+      Get-ChildItem -LiteralPath $_.InstallLocation -Filter *.exe -ErrorAction SilentlyContinue |
+        Where-Object { (Hit $_.BaseName) -and ($_.BaseName -notmatch 'unins') } |
+        ForEach-Object { Add-App $_.BaseName $_.FullName '已安装程序' }
+    }
+  }
+}
+# 3) Common install folders: only keyword-matching subfolders, shallow
+foreach($root in @("$env:LOCALAPPDATA\Programs","$env:ProgramFiles","${env:ProgramFiles(x86)}","$env:LOCALAPPDATA")){
+  if(-not $root -or -not (Test-Path $root)){continue}
+  Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue |
+    Where-Object { Hit $_.Name } | ForEach-Object {
+      Get-ChildItem -LiteralPath $_.FullName -Recurse -Depth 2 -Filter *.exe -ErrorAction SilentlyContinue |
+        Where-Object { (Hit $_.BaseName) -and ($_.BaseName -notmatch 'unins|setup|update') } |
+        ForEach-Object { Add-App $_.BaseName $_.FullName '常见安装目录' }
+    }
+}
+foreach($a in $out){ $a | ConvertTo-Json -Compress }
+"#;
+    let out = powershell_out(script, &[("UAC_LOCAL_KEYWORDS", &kws.join("|"))], 25)?;
+    let mut apps = Vec::new();
+    for line in out.lines() {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) {
+            let (name, path, source) = (
+                v["name"].as_str().unwrap_or("").to_string(),
+                v["path"].as_str().unwrap_or("").to_string(),
+                v["source"].as_str().unwrap_or("").to_string());
+            if valid_local_path(&path).is_ok() { apps.push(LocalApp { name, path, source }); }
+        }
+    }
+    Ok(apps)
+}
+
+#[tauri::command]
+async fn pick_local_app() -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(pick_local_app_impl)
+        .await.map_err(|e| e.to_string())?
+}
+fn pick_local_app_impl() -> Result<Option<String>, String> {
+    // Native file picker: the user selects the exe/shortcut once; the
+    // path is saved on the account. Generous timeout (human picking),
+    // still bounded and off the main thread.
+    let script = r#"
+Add-Type -AssemblyName System.Windows.Forms
+$d = New-Object System.Windows.Forms.OpenFileDialog
+$d.Title = '选择本地应用 (exe 或快捷方式)'
+$d.Filter = '应用 (*.exe;*.lnk)|*.exe;*.lnk|所有文件 (*.*)|*.*'
+$d.InitialDirectory = [Environment]::GetFolderPath('Desktop')
+$owner = New-Object System.Windows.Forms.Form
+$owner.TopMost = $true; $owner.ShowInTaskbar = $false
+$owner.WindowState = 'Minimized'; $owner.Show(); $owner.Hide()
+if($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK){ $d.FileName }
+$owner.Dispose()
+"#;
+    let out = powershell_out(script, &[], 300)?;
+    let picked = out.trim().lines().last().unwrap_or("").trim().to_string();
+    if picked.is_empty() { return Ok(None); }
+    valid_local_path(&picked)?;
+    Ok(Some(picked))
+}
+
+#[tauri::command]
+async fn open_local_app(path: String) -> Result<LocalOpenResult, String> {
+    tauri::async_runtime::spawn_blocking(move || open_local_app_impl(path))
+        .await.map_err(|e| e.to_string())?
+}
+fn open_local_app_impl(path: String) -> Result<LocalOpenResult, String> {
+    let p = valid_local_path(&path)?;
+    let script = r#"
+$ErrorActionPreference='Stop'
+$path = $env:UAC_LOCAL_PATH
+$target = $path
+if($path -match '\.lnk$'){
+  try{ $t=(New-Object -ComObject WScript.Shell).CreateShortcut($path).TargetPath
+       if($t){ $target=$t } }catch{}
+}
+$procName = [IO.Path]::GetFileNameWithoutExtension($target)
+$procs = @(Get-Process -Name $procName -ErrorAction SilentlyContinue)
+if($procs.Count -gt 0){
+  $ws = New-Object -ComObject WScript.Shell
+  foreach($pr in $procs){
+    if($pr.MainWindowHandle -ne 0 -and $ws.AppActivate($pr.Id)){
+      [pscustomobject]@{action='focused';running=$true} | ConvertTo-Json -Compress; return
+    }
+  }
+  # Running but no activatable window (tray/minimized): launching again
+  # lets single-instance apps surface themselves.
+  Start-Process -FilePath $path
+  [pscustomobject]@{action='launched-existing';running=$true} | ConvertTo-Json -Compress; return
+}
+$dir = Split-Path -Parent $target
+if($dir -and (Test-Path $dir)){ Start-Process -FilePath $path -WorkingDirectory $dir }
+else { Start-Process -FilePath $path }
+[pscustomobject]@{action='launched';running=$false} | ConvertTo-Json -Compress
+"#;
+    let out = powershell_out(script,
+        &[("UAC_LOCAL_PATH", &p.to_string_lossy())], 20)?;
+    let line = out.trim().lines().last().unwrap_or("");
+    let v: serde_json::Value = serde_json::from_str(line)
+        .map_err(|_| format!("启动本地应用无回执: {}", out.trim().chars().take(200).collect::<String>()))?;
+    Ok(LocalOpenResult {
+        action: v["action"].as_str().unwrap_or("launched").to_string(),
+        running: v["running"].as_bool().unwrap_or(false),
+    })
+}
+
+#[tauri::command]
+async fn local_app_status(path: String) -> Result<LocalStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || local_app_status_impl(path))
+        .await.map_err(|e| e.to_string())?
+}
+fn local_app_status_impl(path: String) -> Result<LocalStatus, String> {
+    // Unknown is a first-class answer: no path / missing file / probe
+    // failure all report known=false, never a guessed "not running".
+    if valid_local_path(&path).is_err() {
+        return Ok(LocalStatus { running: false, known: false });
+    }
+    let script = r#"
+$path = $env:UAC_LOCAL_PATH; $target = $path
+if($path -match '\.lnk$'){
+  try{ $t=(New-Object -ComObject WScript.Shell).CreateShortcut($path).TargetPath
+       if($t){ $target=$t } }catch{}
+}
+$procName = [IO.Path]::GetFileNameWithoutExtension($target)
+$running = [bool](Get-Process -Name $procName -ErrorAction SilentlyContinue)
+[pscustomobject]@{running=$running;known=$true} | ConvertTo-Json -Compress
+"#;
+    match powershell_out(script, &[("UAC_LOCAL_PATH", path.trim())], 10) {
+        Ok(out) => {
+            let line = out.trim().lines().last().unwrap_or("");
+            match serde_json::from_str::<serde_json::Value>(line) {
+                Ok(v) => Ok(LocalStatus {
+                    running: v["running"].as_bool().unwrap_or(false),
+                    known: v["known"].as_bool().unwrap_or(false),
+                }),
+                Err(_) => Ok(LocalStatus { running: false, known: false }),
+            }
+        }
+        Err(_) => Ok(LocalStatus { running: false, known: false }),
+    }
+}
+
 fn main() {
     migrate_legacy();
     tauri::Builder::default()
@@ -943,7 +1165,11 @@ fn main() {
             vault_get,
             vault_delete,
             backup_archive,
-            restore_archive
+            restore_archive,
+            detect_local_apps,
+            pick_local_app,
+            open_local_app,
+            local_app_status
         ])
         .run(tauri::generate_context!())
         .expect("error while running unified-ai-control");
