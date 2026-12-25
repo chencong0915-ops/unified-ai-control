@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, isHttpUrl, clampQuota, normalizeState, localDateStr, quotaLevel, encryptBackup, decryptBackup, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, parseResultFiles, attachResults, healthIssues, classifyQuotaFailure, grabSummaryText, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, isLocalAccount, accountKind, localAccountLabel, isLocalAppPath, LOCAL_APP_HINTS, updateButtonLabel } from "../src/logic.js";
+import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, isHttpUrl, clampQuota, normalizeState, localDateStr, quotaLevel, encryptBackup, decryptBackup, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, parseResultFiles, attachResults, healthIssues, classifyQuotaFailure, grabSummaryText, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, isLocalAccount, accountKind, localAccountLabel, isLocalAppPath, LOCAL_APP_HINTS, updateButtonLabel, identityLabel, identityStatusOf, verifyIdentity, markIdentityMismatch, swapAccountIdentity, renameAccountIdentity } from "../src/logic.js";
 const acc = defaultAccounts();
 let n = 0; const ok = (name, fn) => { fn(); n++; console.log("PASS", name); };
 ok("video routes to muse sub accounts first", () => {
@@ -365,6 +365,57 @@ ok("update button labels: progress, ready, error, idle",()=>{
                "下载新版 v0.4.14 42%(点取消)");
   assert.match(updateButtonLabel({phase:"ready",version:"0.4.14"}),/重启更新/);
   assert.match(updateButtonLabel({phase:"error",version:"0.4.14"}),/重试/);
+});
+// ---- identity alignment (v0.4.14) ----
+ok("identity migration: legacy crossed labels start unverified, quota kept",()=>{
+  const st=normalizeState({accounts:[
+    {id:"muse-hu-yijun",name:"胡怡君",platform:"muse",capability:"生视频",status:"available",quota:42,url:"https://muse.ai/",note:"高政翰"},
+    {id:"muse-gao-zhenghan",name:"高政翰",platform:"muse",capability:"生视频",status:"available",quota:7,url:"https://muse.ai/",note:"胡怡君"},
+    {id:"muse-main",name:"Muse主控",platform:"muse",capability:"主控",status:"available",quota:null,url:"https://muse.ai/"}],
+    current:"muse-main",tasks:[]});
+  const hy=st.accounts.find(a=>a.id==="muse-hu-yijun");
+  assert.equal(hy.identityName,"胡怡君"); assert.equal(hy.identityStatus,"unverified");
+  assert.equal(hy.identityVerifiedAt,""); assert.equal(hy.quota,42); assert.equal(hy.note,"高政翰");
+  assert.equal(identityLabel(hy).text,"身份未核对");
+});
+ok("identity swap: labels move, profile id + quota stay, both verified",()=>{
+  const a={id:"p1",name:"胡怡君",identityName:"胡怡君",note:"高政翰",quota:42,identityStatus:"mismatch",identityVerifiedAt:""};
+  const b={id:"p2",name:"高政翰",identityName:"高政翰",note:"胡怡君",quota:7,identityStatus:"unverified",identityVerifiedAt:""};
+  assert.equal(swapAccountIdentity(a,b,"2026-12-25T08:00:00.000Z"),true);
+  assert.equal(a.id,"p1"); assert.equal(a.quota,42); assert.equal(a.name,"高政翰");
+  assert.equal(a.identityName,"高政翰"); assert.equal(a.note,"胡怡君");
+  assert.equal(b.id,"p2"); assert.equal(b.quota,7); assert.equal(b.name,"胡怡君");
+  assert.equal(a.identityStatus,"verified"); assert.equal(b.identityStatus,"verified");
+  assert.equal(a.identityVerifiedAt,"2026-12-25T08:00:00.000Z");
+  assert.match(identityLabel(a).text,/身份已核对 12-25/);
+  assert.equal(swapAccountIdentity(a,a),false);
+});
+ok("identity rename: actual name locks, duplicate refused",()=>{
+  const accs=defaultAccounts();
+  const hy=accs.find(a=>a.id==="muse-hu-yijun");
+  const dup=renameAccountIdentity(accs,hy,"高政翰");
+  assert.equal(dup.ok,false); assert.match(dup.error,/交换名字/);
+  assert.equal(hy.name,"胡怡君");
+  const r=renameAccountIdentity(accs,hy,"胡怡君新号","2026-12-25T08:00:00.000Z");
+  assert.equal(r.ok,true); assert.equal(hy.name,"胡怡君新号");
+  assert.equal(hy.identityName,"胡怡君新号"); assert.equal(hy.identityStatus,"verified");
+});
+ok("mismatch excluded from auto routing, unverified still routable",()=>{
+  const a=defaultAccounts();
+  markIdentityMismatch(a.find(x=>x.id==="muse-hu-zhenghan"));
+  assert.equal(identityStatusOf(a[1]),"mismatch");
+  assert.match(identityLabel(a[1]).text,/身份对不上/);
+  assert.equal(routeAccount(a,"生视频").id,"muse-hu-yijun"); // unverified ok
+  for(const x of a.filter(x=>x.platform==="muse"&&x.id!=="muse-main")) markIdentityMismatch(x);
+  assert.equal(routeAccount(a,"生图"),null); // fallback pool also blocked
+  const h=healthIssues(a);
+  assert.ok(h.some(x=>/身份对不上/.test(x.issue)));
+});
+ok("verify locks identity with date",()=>{
+  const a=defaultAccounts()[1];
+  verifyIdentity(a,"2026-12-25T08:00:00.000Z");
+  assert.equal(a.identityStatus,"verified");
+  assert.equal(identityLabel(a).text,"身份已核对 12-25");
 });
 console.log("ALL TESTS PASS", n);
 // Release gate (version drift / ASCII installer / update+migration safeguards).

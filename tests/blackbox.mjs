@@ -176,6 +176,34 @@ try {
     `(()=>{const t=document.getElementById("accounts").textContent;
       return t.includes("Windows本地版")&&t.includes("本地版 · 额度未知")&&!t.includes("额度 0")})()`),
     await ev(`document.getElementById("accounts").textContent.slice(0,200)`));
+  check("identity badge unverified + note labelled separately", await ev(
+    `(()=>{const t=document.querySelector('[data-acct="muse-hu-yijun"]')?.textContent||"";
+      return t.includes("身份未核对")})()`),
+    await ev(`document.querySelector('[data-acct="muse-hu-yijun"]')?.textContent`));
+  await ev(`document.getElementById("btnManage").click()`);
+  await sleep(300);
+  check("manage offers identity check per account", await ev(
+    `!!document.querySelector('[data-idcheck="muse-hu-yijun"]')&&!!document.querySelector('[data-idcheck="muse-main"]')`));
+  await ev(`document.querySelector('[data-idcheck="muse-hu-yijun"]').click()`);
+  await sleep(400);
+  check("identity check bar shows expected name + lock/mismatch", await ev(
+    `(()=>{const t=document.getElementById("identityBar").textContent;
+      return t.includes("应该是【胡怡君】")&&!!document.getElementById("idOk")&&!!document.getElementById("idBad")})()`),
+    await ev(`document.getElementById("identityBar").textContent.slice(0,160)`));
+  await ev(`document.getElementById("idBad").click()`);
+  await sleep(300);
+  check("mismatch offers swap + rename, badge turns mismatch", await ev(
+    `(()=>{const t=document.querySelector('[data-acct="muse-hu-yijun"]').textContent;
+      return t.includes("身份对不上")&&!!document.getElementById("idSwap")&&!!document.getElementById("idRenameBtn")})()`));
+  await ev(`document.getElementById("idSwapSel").value="muse-gao-zhenghan";document.getElementById("idSwap").click()`);
+  await sleep(300);
+  check("swap aligns both labels, verified badges", await ev(
+    `(()=>{const t=document.getElementById("accounts").textContent;
+      const hy=document.querySelector('[data-acct="muse-hu-yijun"]').textContent;
+      return hy.includes("高政翰")&&hy.includes("身份已核对")&&t.includes("胡怡君")})()`),
+    await ev(`document.querySelector('[data-acct="muse-hu-yijun"]').textContent`));
+  await ev(`document.getElementById("idClose").click()`);
+  await sleep(200);
   check("update button present, idle label", await ev(
     `document.getElementById("btnUpdate").textContent==="检查更新"`));
 

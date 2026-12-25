@@ -260,6 +260,25 @@ check("latest.json size for progress (workflow or feed)",
   wf.includes("size = $exe.Length") || read("tests/ci-virtual.ps1").includes("size = $size"));
 
 
+// 10. Identity alignment (v0.4.14: labels crossed vs actual login)
+check("identity model + migration in logic",
+  logicJs.includes("identityName") && logicJs.includes("identityStatus")
+  && logicJs.includes("identityVerifiedAt") && logicJs.includes("swapAccountIdentity")
+  && logicJs.includes("renameAccountIdentity"));
+check("mismatch excluded from auto routing",
+  logicJs.includes('identityStatusOf(a) !== "mismatch"'));
+check("identity UI: badge, check bar, swap/rename, note separated",
+  indexHtml.includes("idbadge") && indexHtml.includes("identityBar")
+  && indexHtml.includes("打开核对") && indexHtml.includes("交换名字")
+  && indexHtml.includes("改成实际账号名") && indexHtml.includes("备注:"));
+check("dispatch preview warns unverified + mismatch paused",
+  indexHtml.includes("身份未核对,左栏标签可能") && indexHtml.includes("已暂停自动派单"));
+check("no OCR identity guessing (manual confirm only)",
+  logicJs.includes("quota OCR text is NOT used to guess identity"));
+check("ci-virtual asserts identity migration + dynamic next version",
+  read("tests/ci-virtual.ps1").includes("identity migration")
+  && read("tests/ci-virtual.ps1").includes("[int]$vp[2] + 1"));
+
 if (fails.length) {
   console.error(`\nRELEASE GATE FAILED (${fails.length}):\n- ` + fails.join("\n- "));
   process.exit(1);

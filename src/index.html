@@ -15,6 +15,15 @@ header{height:52px;background:#fff;border-bottom:1px solid #e2e8f0;display:flex;
 .tabs{display:flex;gap:6px;margin-bottom:10px}.tabs button{padding:4px 12px;font-size:12px;border-radius:20px}.tabs button.on{background:#1f6feb;color:#fff;border-color:#1f6feb}
 .steps{display:flex;gap:6px;margin-bottom:12px}.steps span{flex:1;text-align:center;font-size:12px;color:#718096;background:#edf2f7;border-radius:8px;padding:6px 0}.steps span.on{background:#ebf4ff;color:#2b6cb0;font-weight:600}
 .route-preview{background:#f0f5ff;border:1px solid #dbe7fd;border-radius:10px;padding:10px 12px;font-size:13px;margin-top:12px;line-height:1.6}
+.idbadge{display:inline-block;font-size:11px;border-radius:10px;padding:1px 8px;margin-top:4px;border:1px solid}
+.idbadge.verified{background:#e6f4ea;color:#1e7e34;border-color:#a3d9b1}
+.idbadge.unverified{background:#fff8e1;color:#8a6d00;border-color:#f0d48a}
+.idbadge.mismatch{background:#fdecea;color:#b3261e;border-color:#f3b3ae;font-weight:700}
+#identityBar{display:none;background:#fff8e1;border:1px solid #f0d48a;border-radius:12px;padding:10px;margin-bottom:10px;font-size:13px;line-height:1.6}
+#identityBar.mismatch{background:#fdecea;border-color:#f3b3ae}
+#identityBar.verified{background:#e6f4ea;border-color:#a3d9b1}
+#identityBar button{margin:6px 6px 0 0;padding:5px 12px;font-size:12px}
+#identityBar select,#identityBar input{width:100%;margin-top:6px;padding:6px;border:1px solid #cbd5e0;border-radius:8px;font-size:13px}
 header h1{font-size:17px}
 .spacer{flex:1}
 .master-dot{color:#38a169;font-size:13px}
@@ -148,6 +157,7 @@ body.dark .board .col{background:#273449}.wall{display:grid;grid-template-column
       <button class="primary" id="btnAddAcct">+ 添加账号</button>
       <button id="btnManage">账号管理</button>
     </div>
+    <div id="identityBar"></div>
     <div id="accounts"></div>
     <p class="hint">网页版额度全自动抓取(API直拉/后台截图识别),每30分钟刷新,不切你正在用的页面。WorkBuddy/豆包等 Windows 本地版点账号打开应用,派单复制交接包后粘贴确认发送(半自动),额度显示未知。登录都在官方页面/应用里手动完成,程序不存密码。</p>
   </aside>
@@ -174,7 +184,7 @@ body.dark .board .col{background:#273449}.wall{display:grid;grid-template-column
 
 <script src="./vendor/tesseract.min.js"></script>
 <script type="module">
-import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, normalizeState, isHttpUrl, clampQuota, localDateStr, parseQuotaText, parseApiQuota, formatQuota, compareVersion, QUOTA_DEFAULTS, quotaLevel, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, attachResults, healthIssues, quotaAlerts, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, encryptBackup, decryptBackup, bytesToB64, b64ToBytes, accountAvatarLabel, isAvatarDataUrl, squareCrop, classifyQuotaFailure, grabSummaryText, acceptQuota , isLocalAccount, accountKind, LOCAL_APP_HINTS, localAccountLabel, isLocalAppPath, updateButtonLabel } from "./logic.js";
+import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, normalizeState, isHttpUrl, clampQuota, localDateStr, parseQuotaText, parseApiQuota, formatQuota, compareVersion, QUOTA_DEFAULTS, quotaLevel, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, attachResults, healthIssues, quotaAlerts, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, encryptBackup, decryptBackup, bytesToB64, b64ToBytes, accountAvatarLabel, isAvatarDataUrl, squareCrop, classifyQuotaFailure, grabSummaryText, acceptQuota , isLocalAccount, accountKind, LOCAL_APP_HINTS, localAccountLabel, isLocalAppPath, updateButtonLabel, identityLabel, identityStatusOf, verifyIdentity, markIdentityMismatch, swapAccountIdentity, renameAccountIdentity } from "./logic.js";
 const T = window.__TAURI__?.core;
 const invoke = async (cmd, args) => { if (!T) throw new Error("browser-preview"); return T.invoke(cmd, args); };
 let state = { accounts: defaultAccounts(), tasks: [], platforms: PLATFORMS, ui: { leftCollapsed: false, rightCollapsed: false }, queueDir: "E:\\muse\\agent-queue", current: "muse-main" };
@@ -242,7 +252,7 @@ function render(){
       <div class="row"><div class="avatar-wrap"><div class="avatar" style="background:${esc(plat(a.platform).color)}">${isAvatarDataUrl(a.avatar)?`<img src="${a.avatar}" alt="">`:esc(accountAvatarLabel(a.name))}</div><span class="plat-badge">${esc(plat(a.platform).short)}</span>
       <div class="dot" style="background:${statusColor(a.status)}" title="${statusName(a.status)}"></div></div>
       <div class="name">${esc(a.name)}${a.id==="muse-main"?" 👑":""}${idx<9?`<span class="kbd">Ctrl+${idx+1}</span>`:""}</div></div>
-      <span class="tag">${esc(a.capability)}</span>${isLocalAccount(a)?`<span class="tag">Windows本地版</span>`:""}${(a.tags||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join("")}${a.note?`<div class="quota">${esc(a.note)}</div>`:""}${forecastShots(a)!=null?`<div class="quota">预计还能生成约 ${forecastShots(a)} 镜(估算)</div>`:""}
+      <span class="tag">${esc(a.capability)}</span>${isLocalAccount(a)?`<span class="tag">Windows本地版</span>`:""}${(a.tags||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join("")}<div><span class="idbadge ${identityLabel(a).status}">${esc(identityLabel(a).text)}</span></div>${a.note?`<div class="quota">备注:${esc(a.note)}</div>`:""}${forecastShots(a)!=null?`<div class="quota">预计还能生成约 ${forecastShots(a)} 镜(估算)</div>`:""}
       ${isLocalAccount(a)
         ? `<div class="quota"><span title="本地版不抓额度">🖥</span><span>${localAccountLabel(a, localRunning[a.id])}${a.localPath?"":" · 未绑定应用,点开自动探测"}</span></div>`
         : `<div class="quota"><span title="额度状态">${{ok:"🟢",low:"🟠",empty:"🔴",unknown:"⚪"}[ql.level]}</span><div class="bar"><i style="width:${Math.max(0,Math.min(100,a.quota??0))}%;background:${barColor}"></i></div>
@@ -523,7 +533,7 @@ function openAddAccount(presetPlat){
     if (localPath && !isLocalAppPath(localPath)) return toast("本地应用请选择 .exe 或 .lnk 文件");
     const a = { id: slugId($("fPlat").value), platform: $("fPlat").value, name, capability: $("fCap").value,
       status: "available", quota: kind === "local" ? null : 100, quotaAt: "", pinned: false, kind, url,
-      localPath, localName: "", quotaUrl: kind === "web" ? (QUOTA_DEFAULTS[$("fPlat").value] || url) : "", quotaText: "", quotaSource: "" };
+      localPath, localName: "", identityName: name, identityStatus: "unverified", identityVerifiedAt: "", quotaUrl: kind === "web" ? (QUOTA_DEFAULTS[$("fPlat").value] || url) : "", quotaText: "", quotaSource: "" };
     state.accounts.push(a); save(); closeModal(); selectAccount(a.id);
     toast(kind === "local" ? "已添加 Windows 本地版,点「打开」启动应用,派单后粘贴确认发送(半自动)" : "已添加,在官方页面手动登录即可");
   };
@@ -544,9 +554,10 @@ function openAddPlatform(){
   };
 }
 function openManage(){
-  openModal(`<h2>账号管理</h2><p class="hint">头像:点「截取头像」打开该账号页面截图后框选头像区域,或「上传头像」选图;只存本机,不注入脚本、不读cookie。网页版额度全自动抓取,不用手动登记;Windows 本地版(如 WorkBuddy/豆包桌面版)选「Windows本地版」,自动探测或选一次 exe 绑定,派单复制交接包并打开应用、你粘贴确认发送(半自动),额度显示未知不抓假0,原生应用单实例单登录。豆包可在这里从网页版切到本地版,原登记不丢。数苗API填一次密钥后走接口自动拉,密钥只存本机。</p><br>` +
+  openModal(`<h2>账号管理</h2><p class="hint">头像:点「截取头像」打开该账号页面截图后框选头像区域,或「上传头像」选图;只存本机,不注入脚本、不读cookie。网页版额度全自动抓取,不用手动登记;Windows 本地版(如 WorkBuddy/豆包桌面版)选「Windows本地版」,自动探测或选一次 exe 绑定,派单复制交接包并打开应用、你粘贴确认发送(半自动),额度显示未知不抓假0,原生应用单实例单登录。豆包可在这里从网页版切到本地版,原登记不丢。数苗API填一次密钥后走接口自动拉,密钥只存本机。<br><b>身份对齐:</b>左栏名字是手工标签,可能和实际登录的号对不上(额度也会记错号)。逐个点「打开核对」,看页面实际账号名,一致就锁定;不一致可与另一条目交换名字(登录和额度不动,只换标签)或改成实际账号名。对不上的号暂停自动派单。</p><br>` +
     state.accounts.map(a => `<div class="mrow" style="flex-wrap:wrap"><div class="avatar" style="background:${esc(plat(a.platform).color)};width:32px;height:32px">${isAvatarDataUrl(a.avatar)?`<img src="${a.avatar}" alt="">`:esc(accountAvatarLabel(a.name))}</div><b style="flex:1;min-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(a.name)}">${esc(a.name)}</b>
       <button data-avup="${esc(a.id)}" title="从电脑选一张图做头像">上传头像</button>${a.url&&!isLocalAccount(a)?`<button data-avcap="${esc(a.id)}" title="打开该账号页面截图,框选头像区域">截取头像</button>`:""}${isAvatarDataUrl(a.avatar)?`<button data-avdel="${esc(a.id)}">清除头像</button>`:""}
+      <span class="idbadge ${identityLabel(a).status}">${esc(identityLabel(a).text)}</span><button data-idcheck="${esc(a.id)}" title="打开该账号页面,核对实际登录账号与左栏标签是否一致">打开核对</button>
       <span style="font-size:12px;color:#718096">${isLocalAccount(a) ? localAccountLabel(a, localRunning[a.id]) : (a.quotaText ? esc(a.quotaText) : (a.quota??"-")+"%") + (a.quotaAt ? " · "+esc(a.quotaAt.replace("T"," ").slice(5,16)) : "")}</span>
       <select data-kind="${esc(a.id)}" ${a.id==="muse-main"?"disabled":""} title="接入方式">
         <option value="web" ${!isLocalAccount(a)?"selected":""}>网页版</option>
@@ -575,6 +586,7 @@ function openManage(){
   document.querySelectorAll("[data-avup]").forEach(b=>b.onclick=()=>{ window.__avatarTarget=b.dataset.avup; $("avatarFile").click(); });
   document.querySelectorAll("[data-avdel]").forEach(b=>b.onclick=()=>{ const a=state.accounts.find(x=>x.id===b.dataset.avdel); if(a){delete a.avatar; save(); render(); openManage(); toast("头像已清除,恢复颜色首字");} });
   document.querySelectorAll("[data-avcap]").forEach(b=>b.onclick=()=>captureAvatar(b.dataset.avcap));
+  document.querySelectorAll("[data-idcheck]").forEach(b=>b.onclick=()=>openIdentityCheck(b.dataset.idcheck));
   document.querySelectorAll("[data-localdetect]").forEach(b=>b.onclick=async()=>{
     const a=state.accounts.find(x=>x.id===b.dataset.localdetect);
     const input=document.querySelector(`[data-localpath="${a.id}"]`);
@@ -618,6 +630,62 @@ function openManage(){
     toast("已保存;网页版额度自动抓取,本地版点账号打开应用");
   };
 }
+// ---- identity alignment check (v0.4.14) ----
+// The check bar lives in the left rail (HTML), because the embedded
+// account page is a native webview over the center and would cover
+// any overlay there. No re-login, no cookie/profile touching: fixing
+// a crossed pair only swaps labels, quota stays with the profile.
+function nextUnverifiedId(excludeId){
+  const a = state.accounts.find(x => x.id !== excludeId && identityStatusOf(x) !== "verified");
+  return a ? a.id : "";
+}
+function openIdentityCheck(id){
+  const a = state.accounts.find(x => x.id === id); if (!a) return;
+  closeModal();
+  selectAccount(a.id);
+  if (isLocalAccount(a) && a.platform !== "codex") openLocalAccount(a);
+  renderIdentityBar(a.id, false);
+}
+function renderIdentityBar(id, showFix){
+  const bar = $("identityBar");
+  const a = state.accounts.find(x => x.id === id);
+  if (!a) { bar.style.display = "none"; return; }
+  const st = identityStatusOf(a);
+  bar.className = st; bar.style.display = "block";
+  const others = state.accounts.filter(x => x.id !== a.id);
+  bar.innerHTML = `<b>身份核对 · ${esc(a.name)}</b><br>` +
+    (st === "verified"
+      ? `已锁定:这个位置实际登录的就是「${esc(a.identityName)}」(${esc((a.identityVerifiedAt||"").slice(0,10))} 核对)。`
+      : `这个位置应该是【${esc(a.identityName || a.name)}】。看右边页面实际登录的账号名/登记名,和它一致吗?`) +
+    `<div><button id="idOk">一致,锁定</button><button id="idBad">不一致</button>` +
+    (nextUnverifiedId(a.id) ? `<button id="idNext">下一个未核对</button>` : "") +
+    `<button id="idClose">关闭</button></div>` +
+    (showFix ? `<div style="margin-top:6px">实际登录的是别的号,两种修法(都不用重新登录,额度和登录留在原地):<br>
+      <select id="idSwapSel">${others.map(x=>`<option value="${esc(x.id)}">与「${esc(x.name)}」交换名字</option>`).join("")}</select>
+      <button id="idSwap">交换名字(两个号一起对齐)</button><br>
+      <input id="idRename" placeholder="或填实际账号名,直接改名">
+      <button id="idRenameBtn">改成实际账号名</button></div>` : "");
+  $("idOk").onclick = () => { verifyIdentity(a); logOp(state,"身份核对锁定 "+a.name); save(); render(); renderIdentityBar(a.id,false); toast("已锁定:"+a.name+" 身份已核对"); };
+  $("idBad").onclick = () => { markIdentityMismatch(a); logOp(state,"身份对不上 "+a.name); save(); render(); renderIdentityBar(a.id,true); toast(a.name+" 已标身份对不上,暂停自动派单,选一种修法对齐"); };
+  $("idClose").onclick = () => { bar.style.display = "none"; };
+  if ($("idNext")) $("idNext").onclick = () => openIdentityCheck(nextUnverifiedId(a.id));
+  if (showFix) {
+    $("idSwap").onclick = () => {
+      const b = state.accounts.find(x => x.id === $("idSwapSel").value);
+      if (!b || !swapAccountIdentity(a, b)) return toast("交换失败,重试");
+      logOp(state,"身份交换名字 "+a.name+" <-> "+b.name);
+      save(); render(); renderIdentityBar(a.id,false);
+      toast("已交换:这个位置现在是「"+a.name+"」,另一个是「"+b.name+"」,两个都已核对锁定");
+    };
+    $("idRenameBtn").onclick = () => {
+      const r = renameAccountIdentity(state.accounts, a, $("idRename").value);
+      if (!r.ok) return toast(r.error);
+      logOp(state,"身份改名 "+a.name);
+      save(); render(); renderIdentityBar(a.id,false);
+      toast("已改成实际账号名「"+a.name+"」并锁定");
+    };
+  }
+}
 function openNewTask(){
   openModal(`<h2>新建派单指令</h2>
     <div class="steps"><span class="on">1 选能力</span><span>2 写任务</span><span>3 确认派单</span></div>
@@ -629,8 +697,9 @@ function openNewTask(){
     <div class="route-preview" id="routePreview"></div>
     <div class="foot"><button id="tCancel">取消</button><button class="primary" id="tOk">派单并复制交接包</button></div>`);
   const updPreview = () => { const a = routeAccount(state.accounts, $("tCap").value, state.tasks);
-    $("routePreview").innerHTML = a ? `将派给 <b>${esc(a.name)}</b>(${esc(plat(a.platform).name)} · ${esc(a.capability)}${isLocalAccount(a)?" · Windows本地版":""}) · 额度 ${isLocalAccount(a)?"未知(本地版不抓)":a.quotaText?esc(a.quotaText):a.quota!=null?a.quota+"%":"未知"}<br>生成默认使用词元,不用免费额度;${isLocalAccount(a)&&a.platform!=="codex"?"交接包自动复制并打开本地应用,你粘贴确认发送(半自动)。":"交接包自动复制并切到该号,你确认发送。"}`
-      : "⚠ 没有可用账号接这一单,先看左栏额度灯/账号状态。"; };
+    const mm = state.accounts.filter(x=>x.capability===$("tCap").value && identityStatusOf(x)==="mismatch");
+    $("routePreview").innerHTML = a ? `将派给 <b>${esc(a.name)}</b>(${esc(plat(a.platform).name)} · ${esc(a.capability)}${isLocalAccount(a)?" · Windows本地版":""}) · 额度 ${isLocalAccount(a)?"未知(本地版不抓)":a.quotaText?esc(a.quotaText):a.quota!=null?a.quota+"%":"未知"}<br>${identityStatusOf(a)==="unverified"?"⚠ 这个号身份未核对,左栏标签可能与实际登录账号对不上,建议先去账号管理对齐。<br>":""}${mm.length?"⚠ "+mm.map(x=>esc(x.name)).join("、")+" 身份对不上,已暂停自动派单。<br>":""}生成默认使用词元,不用免费额度;${isLocalAccount(a)&&a.platform!=="codex"?"交接包自动复制并打开本地应用,你粘贴确认发送(半自动)。":"交接包自动复制并切到该号,你确认发送。"}`
+      : "⚠ 没有可用账号接这一单,先看左栏额度灯/账号状态。" + (mm.length ? " 其中 " + mm.map(x=>esc(x.name)).join("、") + " 是身份对不上被暂停派单,去账号管理对齐后恢复。" : ""); };
   $("tCap").onchange = updPreview; updPreview();
   $("tTpl").onchange = () => { const tp=(state.templates||[]).find(x=>x.id===$("tTpl").value); if(!tp) return;
     $("tCap").value=tp.capability; $("tTitle").value=tp.title.replace("{n}","1");
@@ -698,7 +767,7 @@ $("hubManage").onclick = openManage;
 $("newTask").onclick = openNewTask;
 $("allTasks").onclick = () => toast("任务都在右栏,最近 8 条;完整记录在 data/state.json");
 // ---- quota auto-grab (zero manual routine) + auto-update ----
-const APP_VERSION = "0.4.13";
+const APP_VERSION = "0.4.14";
 $("verTag").textContent = "v" + APP_VERSION;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let ocrWorker = null;

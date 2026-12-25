@@ -1,6 +1,6 @@
 # Virtual full-flow run on windows-latest (v0.4.13 hard gate):
 # silent install -> launch smoke (version) -> v0.4.11 data migration ->
-# build test v0.4.14 -> in-app auto-update from local feed -> relaunch ->
+# build test next version -> in-app auto-update from local feed -> relaunch ->
 # data preserved -> offline feed does not freeze startup.
 # Any failure throws, so the release publish step never runs.
 param([Parameter(Mandatory = $true)][string]$Installer)
@@ -25,7 +25,7 @@ function Wait-File($path, $secs, $what) {
   }
 }
 $ver = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-$nextVer = "0.4.14"
+$vp = $ver.Split("."); $nextVer = "$($vp[0]).$($vp[1]).$([int]$vp[2] + 1)"
 $homeDir = Join-Path $env:RUNNER_TEMP "uac-home"
 New-Item -ItemType Directory -Force -Path "$homeDir\data", "$homeDir\profiles" | Out-Null
 # v0.4.11-shape saved state: WorkBuddy empty url, doubao web account.
@@ -33,7 +33,9 @@ $oldState = @{
   accounts = @(
     @{ id = "wb"; name = "WorkBuddy"; platform = "workbuddy"; capability = "写文"; status = "quota_empty"; quota = 0; quotaFail = 5; url = ""; note = "keep-me" },
     @{ id = "db"; name = "豆包"; platform = "doubao"; capability = "生视频"; status = "busy"; quota = $null; url = "https://www.doubao.com/chat/" },
-    @{ id = "muse-main"; name = "Muse主控"; platform = "muse"; capability = "主控"; status = "available"; quota = $null; url = "https://muse.ai/" }
+    @{ id = "muse-main"; name = "Muse主控"; platform = "muse"; capability = "主控"; status = "available"; quota = $null; url = "https://muse.ai/" },
+    @{ id = "muse-hu-yijun"; name = "胡怡君"; platform = "muse"; capability = "生视频"; status = "available"; quota = 42; url = "https://muse.ai/"; note = "高政翰" },
+    @{ id = "muse-gao-zhenghan"; name = "高政翰"; platform = "muse"; capability = "生视频"; status = "available"; quota = 7; url = "https://muse.ai/"; note = "胡怡君" }
   )
   current = "wb"; tasks = @()
 } | ConvertTo-Json -Depth 6
@@ -76,6 +78,11 @@ $wb = $st.accounts | Where-Object { $_.id -eq "wb" }
 $db = $st.accounts | Where-Object { $_.id -eq "db" }
 Assert ($wb.kind -eq "local") "WorkBuddy migrated to Windows local (kind=$($wb.kind))"
 Assert ($db.kind -eq "web") "doubao web account kept (kind=$($db.kind))"
+$hy = $st.accounts | Where-Object { $_.id -eq "muse-hu-yijun" }
+$gz = $st.accounts | Where-Object { $_.id -eq "muse-gao-zhenghan" }
+Assert ($hy.identityStatus -eq "unverified" -and $hy.identityName -eq "胡怡君") "identity migration: crossed label starts unverified (status=$($hy.identityStatus) identity=$($hy.identityName))"
+Assert ($hy.quota -eq 42 -and $gz.quota -eq 7) "identity migration keeps quota with profile (hy=$($hy.quota) gz=$($gz.quota))"
+Assert ($wb.identityStatus -eq "unverified") "identity fields stamped on all migrated accounts"
 Assert ((Get-Content "$homeDir\profiles\keep.txt" -Raw) -match "keep-me") "data dir preserved on install"
 
 Stage "build test v$nextVer installer (update payload)"
@@ -118,6 +125,7 @@ try {
   Assert ((Get-Content "$homeDir\profiles\keep.txt" -Raw) -match "keep-me") "data preserved across in-app update"
   $st2 = Get-Content "$homeDir\data\state.json" -Raw | ConvertFrom-Json
   Assert (($st2.accounts | Where-Object { $_.id -eq "wb" }).kind -eq "local") "migrated accounts preserved across update"
+  Assert (($st2.accounts | Where-Object { $_.id -eq "muse-hu-yijun" }).identityStatus -eq "unverified") "identity fields preserved across update"
   Assert (Test-Path "$homeDir\data\update.log") "update.log written"
   Write-Host (Get-Content "$homeDir\data\update.log" -Raw)
 } finally {

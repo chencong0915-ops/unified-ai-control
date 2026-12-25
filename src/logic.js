@@ -69,13 +69,14 @@ export function defaultAccounts() {
     { id: "doubao-video-1", platform: "doubao", name: "豆包", capability: "生视频", status: "busy", quota: null, quotaAt: "", pinned: false, kind: "web", url: "https://www.doubao.com/chat/", localPath: "", localName: "" },
     { id: "workbuddy-1", platform: "workbuddy", name: "WorkBuddy", capability: "写文", status: "available", quota: null, quotaAt: "", pinned: false, kind: "local", url: "", localPath: "", localName: "" },
     { id: "codex-local", platform: "codex", name: "Codex", capability: "代码", status: "available", quota: null, quotaAt: "", pinned: false, kind: "local", url: "", localPath: "", localName: "" },
-  ];
+  ].map(a => ({ ...a, identityName: a.name, identityStatus: "unverified", identityVerifiedAt: "" }));
 }
 // Route: capability match, never the master account, skip offline/quota-empty,
 // prefer platform order, then higher remaining quota. Busy accounts are last resort.
 export function routeAccount(accounts, capability, tasks = []) {
   const pref = ROUTE_PREF[capability] || [];
   const usable = a => a.id !== "muse-main" && a.status !== "offline" &&
+    identityStatusOf(a) !== "mismatch" &&
     a.status !== "quota_empty" &&
     (isLocalAccount(a) || (a.quota ?? 100) > 0 || (a.quotaValue ?? 0) > 0);
   let pool = accounts.filter(a => a.capability === capability && usable(a));
@@ -182,6 +183,13 @@ export function normalizeState(raw, fallback) {
     a.kind = accountKind(a);
     if (typeof a.localPath !== "string") a.localPath = "";
     if (typeof a.localName !== "string") a.localName = "";
+    // v0.4.14 identity alignment: label vs actually-logged-in account.
+    // Legacy accounts start unverified; nothing else is touched, so
+    // profiles/logins/quota survive exactly as they were.
+    if (typeof a.identityName !== "string" || !a.identityName.trim()) a.identityName = a.name;
+    if (!["unverified", "verified", "mismatch"].includes(a.identityStatus)) a.identityStatus = "unverified";
+    if (typeof a.identityVerifiedAt !== "string") a.identityVerifiedAt = "";
+    if (a.identityStatus !== "verified") a.identityVerifiedAt = a.identityVerifiedAt || "";
     if (a.kind === "local") {
       a.quotaFail = 0; a.quotaError = ""; a.quotaErrorKind = "";
       if (a.status === "quota_empty") a.status = "available";
@@ -433,6 +441,10 @@ export function quotaFailLabel(a){
 export function healthIssues(accounts, now=Date.now()){
   const out=[];
   for(const a of accounts){
+    if(identityStatusOf(a)==="mismatch"){
+      out.push({id:a.id,name:a.name,issue:"身份对不上:左栏标签与实际登录账号不一致,已暂停自动派单,去账号管理对齐"});
+      if(a.id==="muse-main") continue;
+    }
     if(a.id==="muse-main") continue;
     const parts=[];
     if(a.status==="offline") parts.push("离线");
@@ -549,6 +561,61 @@ export function squareCrop(x, y, w, h, imgW, imgH) {
   cx = Math.max(0, Math.min(cx, imgW - side));
   cy = Math.max(0, Math.min(cy, imgH - side));
   return { x: Math.round(cx), y: Math.round(cy), side: Math.round(side) };
+}
+
+// ---- account identity alignment (v0.4.14) ----
+// The left-rail label is hand-typed text; the profile behind it may be
+// logged in as a different account (login order drift). Identity is
+// only ever confirmed by the user looking at the account page --
+// quota OCR text is NOT used to guess identity (a name in chat history
+// is not a fixed identity field, and a false mismatch would wrongly
+// block dispatch). mismatch accounts are excluded from auto-routing.
+export function identityStatusOf(a) {
+  return a && ["verified", "mismatch"].includes(a.identityStatus) ? a.identityStatus : "unverified";
+}
+export function identityLabel(a) {
+  const st = identityStatusOf(a);
+  if (st === "verified") {
+    const d = String(a.identityVerifiedAt || "").slice(5, 10);
+    return { status: st, text: "身份已核对" + (d ? " " + d : "") };
+  }
+  if (st === "mismatch")
+    return { status: st, text: "身份对不上 · 应为「" + (a.identityName || a.name) + "」" };
+  return { status: st, text: "身份未核对" };
+}
+export function verifyIdentity(a, at = new Date().toISOString()) {
+  a.identityName = a.identityName || a.name;
+  a.identityStatus = "verified";
+  a.identityVerifiedAt = at;
+  return a;
+}
+export function markIdentityMismatch(a) {
+  a.identityStatus = "mismatch";
+  a.identityVerifiedAt = "";
+  return a;
+}
+// Swap the labels of two entries whose profiles were logged in crossed.
+// Only name/identityName/note move: id (profile dir, login), quota and
+// every other field stay put, because the quota belongs to whichever
+// account is actually logged in behind that profile.
+export function swapAccountIdentity(a, b, at = new Date().toISOString()) {
+  if (!a || !b || a.id === b.id) return false;
+  for (const k of ["name", "identityName", "note"]) {
+    const t = a[k]; a[k] = b[k]; b[k] = t;
+  }
+  verifyIdentity(a, at); verifyIdentity(b, at);
+  return true;
+}
+// Rename an entry to the account actually logged in. Duplicate names
+// are refused (that case is a crossed pair -> use swap instead).
+export function renameAccountIdentity(accounts, a, newName, at = new Date().toISOString()) {
+  const name = String(newName || "").trim();
+  if (!name) return { ok: false, error: "先填实际账号名" };
+  const dup = (accounts || []).find(x => x.id !== a.id && (x.name === name || x.identityName === name));
+  if (dup) return { ok: false, error: "已有条目叫「" + name + "」,两个号串了请用「与另一条目交换名字」" };
+  a.name = name; a.identityName = name;
+  verifyIdentity(a, at);
+  return { ok: true };
 }
 
 // Background auto-update button label (v0.4.13): download happens in the
