@@ -1523,7 +1523,7 @@ mod tests {
         let opened = open_local_app_impl(path.clone()).expect("open fake app");
         assert!(opened.running || opened.action == "launched");
         std::thread::sleep(std::time::Duration::from_millis(800));
-        let st = local_app_status_impl(path.clone());
+        let st = local_app_status_impl(path.clone()).expect("status probe");
         assert!(st.known && st.running, "fake app should be running");
         let again = open_local_app_impl(path).expect("re-open fake app");
         assert!(again.running, "already-running app should foreground");
