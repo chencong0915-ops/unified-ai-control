@@ -44,6 +44,8 @@ jobs:
             $h = (Get-FileHash $f[1] -Algorithm SHA256).Hash.ToLower()
             if ($h -ne $f[2]) { throw "sha256 mismatch $($f[1])" }
           }
+      - name: Rust unit tests (fake local app, slow feed timeout)
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
       - name: Build Tauri NSIS installer
         run: npx tauri build --bundles nsis -- --locked
       - name: Upload installer and exe
@@ -54,6 +56,13 @@ jobs:
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/unified-ai-control.exe
           if-no-files-found: error
+
+      - name: Virtual full-flow (install/migrate/in-app update, gate before publish)
+        shell: pwsh
+        run: |
+          $inst = Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" | Select-Object -First 1
+          ./tests/ci-virtual.ps1 -Installer $inst.FullName
+  
 
       - name: Publish release + latest.json (auto-update feed)
         shell: pwsh
@@ -70,7 +79,7 @@ jobs:
           $exe = Get-Item $exePath
           $sha = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
           $url = "https://github.com/${{ github.repository }}/releases/download/v$ver/$asciiName"
-          @{ version = $ver; url = $url; sha256 = $sha; notes = "山水相逢调度台 v$ver" } |
+          @{ version = $ver; url = $url; sha256 = $sha; size = $exe.Length; notes = "山水相逢调度台 v$ver" } |
             ConvertTo-Json | Set-Content latest.json -Encoding utf8
           gh release view "v$ver" *> $null
           if ($LASTEXITCODE -ne 0) { gh release create "v$ver" --title "v$ver" --notes "山水相逢调度台 v$ver" }
