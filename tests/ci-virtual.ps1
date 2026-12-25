@@ -1,0 +1,124 @@
+# Virtual full-flow run on windows-latest (v0.4.13 hard gate):
+# silent install -> launch smoke (version) -> v0.4.11 data migration ->
+# build test v0.4.14 -> in-app auto-update from local feed -> relaunch ->
+# data preserved -> offline feed does not freeze startup.
+# Any failure throws, so the release publish step never runs.
+param([Parameter(Mandatory = $true)][string]$Installer)
+$ErrorActionPreference = "Stop"
+function Assert($cond, $msg) {
+  if (-not $cond) { throw "VIRTUAL FAIL: $msg" }
+  Write-Host "VIRTUAL PASS: $msg"
+}
+function Wait-File($path, $secs, $what) {
+  $t0 = Get-Date
+  while (-not (Test-Path $path)) {
+    if (((Get-Date) - $t0).TotalSeconds -gt $secs) { throw "VIRTUAL FAIL: timeout waiting $what ($path)" }
+    Start-Sleep -Milliseconds 500
+  }
+}
+$ver = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+$nextVer = "0.4.14"
+$homeDir = Join-Path $env:RUNNER_TEMP "uac-home"
+New-Item -ItemType Directory -Force -Path "$homeDir\data", "$homeDir\profiles" | Out-Null
+# v0.4.11-shape saved state: WorkBuddy empty url, doubao web account.
+$oldState = @{
+  accounts = @(
+    @{ id = "wb"; name = "WorkBuddy"; platform = "workbuddy"; capability = "写文"; status = "quota_empty"; quota = 0; quotaFail = 5; url = ""; note = "keep-me" },
+    @{ id = "db"; name = "豆包"; platform = "doubao"; capability = "生视频"; status = "busy"; quota = $null; url = "https://www.doubao.com/chat/" },
+    @{ id = "muse-main"; name = "Muse主控"; platform = "muse"; capability = "主控"; status = "available"; quota = $null; url = "https://muse.ai/" }
+  )
+  current = "wb"; tasks = @()
+} | ConvertTo-Json -Depth 6
+Set-Content "$homeDir\data\state.json" $oldState -Encoding utf8
+Set-Content "$homeDir\profiles\keep.txt" "keep-me" -Encoding utf8
+$env:UAC_HOME = $homeDir
+
+Write-Host "== silent install v$ver =="
+$p = Start-Process $Installer -ArgumentList "/S" -Wait -PassThru
+Assert ($p.ExitCode -eq 0) "installer exit 0"
+$exe = Get-ChildItem "$env:LOCALAPPDATA" -Recurse -Filter "unified-ai-control.exe" -ErrorAction SilentlyContinue |
+  Select-Object -First 1
+if (-not $exe) {
+  $exe = Get-ChildItem "$env:ProgramFiles", "${env:ProgramFiles(x86)}" -Recurse -Filter "unified-ai-control.exe" -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+}
+Assert ($null -ne $exe) "installed exe found: $($exe.FullName)"
+$exePath = $exe.FullName
+
+Write-Host "== launch smoke + migration =="
+$smoke = Join-Path $env:RUNNER_TEMP "smoke1.json"
+Remove-Item $smoke -ErrorAction SilentlyContinue
+$env:UAC_SMOKE_FILE = $smoke; $env:UAC_SMOKE_DELAY_MS = "6000"
+Remove-Item Env:UAC_UPDATE_AUTO -ErrorAction SilentlyContinue
+Remove-Item Env:UAC_UPDATE_MANIFEST -ErrorAction SilentlyContinue
+Start-Process $exePath | Out-Null
+Wait-File $smoke 60 "first launch smoke"
+$s1 = Get-Content $smoke -Raw | ConvertFrom-Json
+Assert ($s1.version -eq $ver) "installed version is $ver (got $($s1.version))"
+Start-Sleep -Seconds 2
+$st = Get-Content "$homeDir\data\state.json" -Raw | ConvertFrom-Json
+$wb = $st.accounts | Where-Object { $_.id -eq "wb" }
+$db = $st.accounts | Where-Object { $_.id -eq "db" }
+Assert ($wb.kind -eq "local") "WorkBuddy migrated to Windows local"
+Assert ($db.kind -eq "web") "doubao web account kept (switchable in manage)"
+Assert ((Get-Content "$homeDir\profiles\keep.txt" -Raw) -match "keep-me") "data dir preserved on install"
+
+Write-Host "== build test v$nextVer installer (update payload) =="
+$versionFiles = @("package.json", "src/index.html", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "src-tauri/tauri.conf.json")
+foreach ($f in $versionFiles) {
+  (Get-Content $f -Raw) -replace [regex]::Escape($ver), $nextVer | Set-Content $f -Encoding utf8 -NoNewline
+}
+try {
+  npx tauri build --bundles nsis -- --locked
+  if ($LASTEXITCODE -ne 0) { throw "test version build failed" }
+} finally {
+  git checkout -- $versionFiles
+}
+$feedDir = Join-Path $env:RUNNER_TEMP "uac-feed"
+New-Item -ItemType Directory -Force -Path $feedDir | Out-Null
+$built = Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" |
+  Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$payload = Join-Path $feedDir "ShanshuiDispatch_${nextVer}_x64-setup.exe"
+Copy-Item $built.FullName $payload -Force
+$sha = (Get-FileHash $payload -Algorithm SHA256).Hash.ToLower()
+$size = (Get-Item $payload).Length
+@{ version = $nextVer; url = "http://127.0.0.1:18765/ShanshuiDispatch_${nextVer}_x64-setup.exe";
+   sha256 = $sha; size = $size; notes = "virtual test" } |
+  ConvertTo-Json | Set-Content "$feedDir\latest.json" -Encoding utf8
+$server = Start-Process python -ArgumentList "-m", "http.server", "18765", "--directory", $feedDir `
+  -WindowStyle Hidden -PassThru
+Start-Sleep -Seconds 2
+
+try {
+  Write-Host "== in-app auto-update v$ver -> v$nextVer (local feed) =="
+  $smoke2 = Join-Path $env:RUNNER_TEMP "smoke2.json"
+  Remove-Item $smoke2 -ErrorAction SilentlyContinue
+  $env:UAC_SMOKE_FILE = $smoke2; $env:UAC_SMOKE_DELAY_MS = "6000"
+  $env:UAC_UPDATE_MANIFEST = "http://127.0.0.1:18765/latest.json"
+  $env:UAC_UPDATE_AUTO = "1"
+  Start-Process $exePath | Out-Null
+  Wait-File $smoke2 300 "relaunched app smoke after in-app update"
+  $s2 = Get-Content $smoke2 -Raw | ConvertFrom-Json
+  Assert ($s2.version -eq $nextVer) "in-app update relaunched as v$nextVer (got $($s2.version))"
+  Assert ((Get-Content "$homeDir\profiles\keep.txt" -Raw) -match "keep-me") "data preserved across in-app update"
+  $st2 = Get-Content "$homeDir\data\state.json" -Raw | ConvertFrom-Json
+  Assert (($st2.accounts | Where-Object { $_.id -eq "wb" }).kind -eq "local") "migrated accounts preserved across update"
+  Assert (Test-Path "$homeDir\data\update.log") "update.log written"
+  Write-Host (Get-Content "$homeDir\data\update.log" -Raw)
+} finally {
+  Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+  Remove-Item Env:UAC_UPDATE_AUTO -ErrorAction SilentlyContinue
+}
+
+Write-Host "== offline update feed does not freeze startup =="
+$smoke3 = Join-Path $env:RUNNER_TEMP "smoke3.json"
+Remove-Item $smoke3 -ErrorAction SilentlyContinue
+$env:UAC_SMOKE_FILE = $smoke3; $env:UAC_SMOKE_DELAY_MS = "12000"
+$env:UAC_UPDATE_MANIFEST = "http://127.0.0.1:9/latest.json"
+$t0 = Get-Date
+Start-Process $exePath | Out-Null
+Wait-File $smoke3 45 "offline-feed launch smoke"
+$elapsed = ((Get-Date) - $t0).TotalSeconds
+Assert ($elapsed -lt 40) "app started and exited smoke in ${elapsed}s despite dead feed"
+
+Write-Host "VIRTUAL ALL PASS"

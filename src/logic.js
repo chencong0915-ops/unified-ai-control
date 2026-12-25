@@ -550,3 +550,14 @@ export function squareCrop(x, y, w, h, imgW, imgH) {
   cy = Math.max(0, Math.min(cy, imgH - side));
   return { x: Math.round(cx), y: Math.round(cy), side: Math.round(side) };
 }
+
+// Background auto-update button label (v0.4.13): download happens in the
+// background with progress; user only clicks once to restart-install.
+export function updateButtonLabel(st){
+  if (!st || st.phase === "idle") return "检查更新";
+  if (st.phase === "downloading")
+    return "下载新版 v" + st.version + " " + (st.percent || 0) + "%(点取消)";
+  if (st.phase === "ready") return "新版 v" + st.version + " 已下载 · 点重启更新";
+  if (st.phase === "error") return "更新失败 · 点重试";
+  return "检查更新";
+}

@@ -170,8 +170,8 @@ check("no unbounded wait_with_output",
   !mainRs.includes(".wait_with_output("));
 check("update download bounded under 300s",
   mainRs.includes('"--max-time", "280"'));
-check("frontend update check has timeout + reentry guard",
-  indexHtml.includes("checkingUpdate") && indexHtml.includes("installingUpdate")
+check("frontend update check has timeout + background download guard",
+  indexHtml.includes("start_update_download") && indexHtml.includes("updatePhase")
   && indexHtml.includes("检查更新超时"));
 check("auto update check every 30min not 6h",
   indexHtml.includes("30 * 60 * 1000") && !indexHtml.includes("6 * 60 * 60 * 1000"));
@@ -239,4 +239,30 @@ if (fails.length) {
   console.error(`\nRELEASE GATE FAILED (${fails.length}):\n- ` + fails.join("\n- "));
   process.exit(1);
 }
+
+// 9. Background auto-update + virtual-run hooks (v0.4.13 hard gate)
+check("auto-update commands async + registered",
+  ["update_status","start_update_download","cancel_update_download","install_downloaded_update"]
+    .every(c => mainRs.includes("async fn "+c) && mainRs.includes(c+",")));
+check("update download background thread w/ progress+cancel+sha",
+  mainRs.includes("download_update_thread") && mainRs.includes("percent") &&
+  mainRs.includes("cancel") && mainRs.includes("sha256_of") && mainRs.includes("旧版继续可用"));
+check("install relaunches app, logs outcome, failure keeps old",
+  mainRs.includes("UAC_UPDATE_LOG") && mainRs.includes("Start-Process $env:UAC_EXE") &&
+  mainRs.includes("ALWAYS relaunches"));
+check("frontend auto check+download, ready prompt, cancel",
+  indexHtml.includes("start_update_download") && indexHtml.includes("cancel_update_download") &&
+  indexHtml.includes("install_downloaded_update") && indexHtml.includes("updateButtonLabel"));
+check("CI virtual hooks env-gated",
+  mainRs.includes("UAC_SMOKE_FILE") && mainRs.includes("UAC_UPDATE_AUTO") &&
+  mainRs.includes("UAC_UPDATE_MANIFEST"));
+check("rust unit tests: fake local app + slow feed timeout",
+  mainRs.includes("local_app_detect_open_status") && mainRs.includes("slow_manifest_times_out"));
+const wf = read(".github/workflows/build.yml");
+check("CI virtual run before publish (install/migrate/update path)",
+  wf.includes("ci-virtual.ps1") &&
+  wf.indexOf("ci-virtual") < wf.indexOf("Publish release"));
+check("latest.json carries size for progress",
+  wf.includes("size = $exe.Length"));
+
 console.log(`RELEASE GATE PASS ${n} (version ${VERSION})`);

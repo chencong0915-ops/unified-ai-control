@@ -669,7 +669,7 @@ fn fetch_api_quota_impl(base: String, key: String) -> Result<Vec<String>, String
 }
 
 #[derive(serde::Serialize)]
-struct UpdateInfo { version: String, url: String, sha256: String, notes: String, current: String }
+struct UpdateInfo { version: String, url: String, sha256: String, notes: String, current: String, size: u64 }
 const UPDATE_MANIFEST: &str =
     "https://github.com/chencong0915-ops/unified-ai-control/releases/latest/download/latest.json";
 
@@ -678,19 +678,38 @@ async fn check_update() -> Result<Option<UpdateInfo>, String> {
     tauri::async_runtime::spawn_blocking(check_update_impl)
         .await.map_err(|e| e.to_string())?
 }
-fn check_update_impl() -> Result<Option<UpdateInfo>, String> {
-    let mut cmd = Command::new("curl");
-    cmd.args(["-sL", "--fail", "--max-time", "15", "-A", "ShanshuiDispatch", UPDATE_MANIFEST]);
-    let body = run_out_t(cmd, None, 20)?;
-    let j: serde_json::Value = serde_json::from_str(&body)
+fn manifest_url() -> String {
+    // Env override exists for CI virtual update tests (local feed simulating
+    // a newer release); production default is the GitHub latest feed.
+    std::env::var("UAC_UPDATE_MANIFEST").unwrap_or_else(|_| UPDATE_MANIFEST.to_string())
+}
+fn parse_manifest(body: &str) -> Result<UpdateInfo, String> {
+    let j: serde_json::Value = serde_json::from_str(body)
         .map_err(|_| "update manifest unreadable (repo not public yet?)".to_string())?;
     let get = |k: &str| j.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let (version, url, sha256) = (get("version"), get("url"), get("sha256"));
     if version.is_empty() || url.is_empty() { return Err("update manifest incomplete".to_string()); }
-    Ok(Some(UpdateInfo {
+    Ok(UpdateInfo {
         version, url, sha256, notes: get("notes"),
         current: env!("CARGO_PKG_VERSION").to_string(),
-    }))
+        size: j.get("size").and_then(|v| v.as_u64()).unwrap_or(0),
+    })
+}
+fn version_newer(candidate: &str, current: &str) -> bool {
+    let parse = |v: &str| v.trim_start_matches('v').split('.')
+        .map(|x| x.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    let (a, b) = (parse(candidate), parse(current));
+    for i in 0..a.len().max(b.len()) {
+        let (x, y) = (a.get(i).copied().unwrap_or(0), b.get(i).copied().unwrap_or(0));
+        if x != y { return x > y; }
+    }
+    false
+}
+fn check_update_impl() -> Result<Option<UpdateInfo>, String> {
+    let mut cmd = Command::new("curl");
+    cmd.args(["-sL", "--fail", "--max-time", "15", "-A", "ShanshuiDispatch", &manifest_url()]);
+    let body = run_out_t(cmd, None, 20)?;
+    Ok(Some(parse_manifest(&body)?))
 }
 
 
@@ -765,6 +784,255 @@ fn install_update_impl(url: String, sha256: String) -> Result<(), String> {
     cmd.spawn().map_err(|e| e.to_string())?;
     std::thread::sleep(std::time::Duration::from_millis(600));
     std::process::exit(0);
+}
+
+
+// ---- background auto-update (v0.4.13): check + download in background with
+// progress/cancel, prompt only to restart; one click installs silently and
+// relaunches; any failure leaves the running old version untouched. ----
+#[derive(Clone, serde::Serialize)]
+struct UpdateStatus { phase: String, version: String, percent: u64, error: String }
+struct UpdateInner {
+    phase: String, version: String, percent: u64, error: String,
+    installer: String, pid: u32, cancel: bool,
+}
+static UPDATE: std::sync::OnceLock<Mutex<UpdateInner>> = std::sync::OnceLock::new();
+fn update_inner() -> &'static Mutex<UpdateInner> {
+    UPDATE.get_or_init(|| Mutex::new(UpdateInner {
+        phase: "idle".into(), version: String::new(), percent: 0,
+        error: String::new(), installer: String::new(), pid: 0, cancel: false,
+    }))
+}
+fn update_status_now() -> UpdateStatus {
+    let u = update_inner().lock().unwrap();
+    UpdateStatus { phase: u.phase.clone(), version: u.version.clone(),
+                   percent: u.percent, error: u.error.clone() }
+}
+fn set_update(phase: &str, version: &str, percent: u64, error: &str) {
+    let mut u = update_inner().lock().unwrap();
+    u.phase = phase.into(); u.version = version.into();
+    u.percent = percent; u.error = error.into();
+}
+fn sha256_of(path: &PathBuf) -> Result<String, String> {
+    let mut cmd = Command::new("certutil");
+    cmd.args(["-hashfile", &path.to_string_lossy(), "SHA256"]);
+    let hashed = run_out_t(cmd, None, 60)?;
+    Ok(hashed.lines().nth(1).unwrap_or("")
+        .chars().filter(|c| c.is_ascii_hexdigit()).collect::<String>().to_lowercase())
+}
+fn trusted_update_url(url: &str) -> bool {
+    url.starts_with("https://github.com/chencong0915-ops/unified-ai-control/releases/download/")
+        // CI virtual test only: a local feed was explicitly configured.
+        || (std::env::var("UAC_UPDATE_MANIFEST").is_ok()
+            && (url.starts_with("http://127.0.0.1") || url.starts_with("file://")))
+}
+fn download_update_thread(info: UpdateInfo) {
+    let ver = info.version.clone();
+    let dir = base_dir().join("updates");
+    let _ = fs::create_dir_all(&dir);
+    let dest = dir.join(format!("ShanshuiDispatch_{ver}_x64-setup.exe"));
+    let want: String = info.sha256.chars().filter(|c| c.is_ascii_hexdigit())
+        .collect::<String>().to_lowercase();
+    if dest.exists() && want.len() == 64 && sha256_of(&dest).map(|g| g == want).unwrap_or(false) {
+        update_inner().lock().unwrap().installer = dest.to_string_lossy().to_string();
+        set_update("ready", &ver, 100, "");
+        return;
+    }
+    let part = dir.join(format!("ShanshuiDispatch_{ver}_x64-setup.exe.part"));
+    let mut candidates = vec![info.url.clone()];
+    if let Some((d, name)) = info.url.rsplit_once('/') {
+        let sanitized: String = percent_decode(name).chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')).collect();
+        if !sanitized.is_empty() && sanitized != name {
+            candidates.push(format!("{d}/{sanitized}"));
+        }
+    }
+    let mut last_err = String::new();
+    for cand in &candidates {
+        let _ = fs::remove_file(&part);
+        let mut cmd = Command::new("curl");
+        cmd.args(["-sL", "--fail", "--max-time", "900", "-A", "ShanshuiDispatch",
+                  "-o", &part.to_string_lossy(), cand]);
+        hidden(&mut cmd);
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => { last_err = e.to_string(); continue; }
+        };
+        { let mut u = update_inner().lock().unwrap(); u.pid = child.id(); u.cancel = false; }
+        let t0 = std::time::Instant::now();
+        let outcome = loop {
+            if update_inner().lock().unwrap().cancel {
+                let _ = child.kill();
+                break Err("cancelled".to_string());
+            }
+            match child.try_wait() {
+                Ok(Some(st)) => break if st.success() { Ok(()) }
+                    else { Err(format!("download failed (curl exit {:?})", st.code())) },
+                Ok(None) => {
+                    if t0.elapsed().as_secs() > 960 {
+                        let _ = child.kill();
+                        break Err("download timed out after 16 min".to_string());
+                    }
+                    if info.size > 0 {
+                        let got = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+                        let pct = ((got * 100) / info.size).min(99);
+                        update_inner().lock().unwrap().percent = pct;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+                Err(e) => break Err(e.to_string()),
+            }
+        };
+        update_inner().lock().unwrap().pid = 0;
+        match outcome {
+            Ok(()) => { last_err.clear(); break; }
+            Err(e) if e == "cancelled" => {
+                let _ = fs::remove_file(&part);
+                set_update("idle", &ver, 0, "已取消下载,旧版继续可用");
+                return;
+            }
+            Err(e) => last_err = e,
+        }
+    }
+    if !last_err.is_empty() {
+        set_update("error", &ver, 0, &format!("下载新版失败:{last_err};旧版继续可用,稍后自动重试"));
+        return;
+    }
+    if want.len() == 64 {
+        match sha256_of(&part) {
+            Ok(got) if got == want => {}
+            _ => {
+                let _ = fs::remove_file(&part);
+                set_update("error", &ver, 0, "新版安装包校验不通过,已丢弃;旧版继续可用");
+                return;
+            }
+        }
+    }
+    if fs::rename(&part, &dest).is_err() {
+        set_update("error", &ver, 0, "新版安装包保存失败;旧版继续可用");
+        return;
+    }
+    update_inner().lock().unwrap().installer = dest.to_string_lossy().to_string();
+    set_update("ready", &ver, 100, "");
+}
+fn start_update_download_impl() -> Result<UpdateStatus, String> {
+    {
+        let u = update_inner().lock().unwrap();
+        if u.phase == "downloading" || u.phase == "ready" {
+            return Ok(UpdateStatus { phase: u.phase.clone(), version: u.version.clone(),
+                                     percent: u.percent, error: u.error.clone() });
+        }
+    }
+    let info = check_update_impl()?.ok_or("no update manifest".to_string())?;
+    if !version_newer(&info.version, &info.current) {
+        set_update("idle", &info.version, 0, "");
+        return Ok(update_status_now());
+    }
+    if !trusted_update_url(&info.url) {
+        set_update("error", &info.version, 0, "更新地址不可信,已拒绝;旧版继续可用");
+        return Ok(update_status_now());
+    }
+    set_update("downloading", &info.version, 0, "");
+    std::thread::spawn(move || download_update_thread(info));
+    Ok(update_status_now())
+}
+#[tauri::command]
+async fn update_status() -> UpdateStatus { update_status_now() }
+#[tauri::command]
+async fn start_update_download() -> Result<UpdateStatus, String> {
+    tauri::async_runtime::spawn_blocking(start_update_download_impl)
+        .await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn cancel_update_download() -> UpdateStatus {
+    let pid = { let mut u = update_inner().lock().unwrap(); u.cancel = true; u.pid };
+    if pid > 0 {
+        let mut cmd = Command::new("taskkill");
+        cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
+        hidden(&mut cmd);
+        let _ = cmd.output();
+    }
+    update_status_now()
+}
+fn install_downloaded_update_impl() -> Result<(), String> {
+    let (installer, ver) = {
+        let u = update_inner().lock().unwrap();
+        if u.phase != "ready" || u.installer.is_empty() {
+            return Err("新版还没下载完".to_string());
+        }
+        (u.installer.clone(), u.version.clone())
+    };
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let log = base_dir().join("data").join("update.log");
+    let _ = fs::create_dir_all(base_dir().join("data"));
+    // Detached updater: waits for this process to exit, silent-installs,
+    // then ALWAYS relaunches the app exe (new version on success, old
+    // version if the installer failed), logging the outcome.
+    let script = "Start-Sleep -Milliseconds 900; \
+        $p = Start-Process $env:UAC_SETUP -ArgumentList '/S' -Wait -PassThru; \
+        Add-Content -Path $env:UAC_UPDATE_LOG -Value ((Get-Date -Format s) + ' install v' + $env:UAC_UPDATE_VER + ' exit=' + $p.ExitCode); \
+        $env:UAC_UPDATE_AUTO = '0'; \
+        Start-Process $env:UAC_EXE";
+    let mut cmd = Command::new("powershell");
+    cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script])
+        .env("UAC_SETUP", &installer)
+        .env("UAC_EXE", exe.to_string_lossy().to_string())
+        .env("UAC_UPDATE_LOG", log.to_string_lossy().to_string())
+        .env("UAC_UPDATE_VER", &ver);
+    hidden(&mut cmd);
+    cmd.spawn().map_err(|e| e.to_string())?;
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    std::process::exit(0);
+}
+#[tauri::command]
+async fn install_downloaded_update() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(install_downloaded_update_impl)
+        .await.map_err(|e| e.to_string())?
+}
+// CI hooks (env-gated, inert in production): smoke marker + full auto-update
+// run so windows-latest can virtually drive install/update paths.
+fn ci_hooks() {
+    let auto = std::env::var("UAC_UPDATE_AUTO").map(|v| v == "1").unwrap_or(false);
+    if auto {
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            let result = (|| -> Result<String, String> {
+                let st = start_update_download_impl()?;
+                if st.phase == "idle" { return Ok("no-newer-version".into()); }
+                for _ in 0..1200 {
+                    let s = update_status_now();
+                    match s.phase.as_str() {
+                        "ready" => return Ok(format!("ready v{}", s.version)),
+                        "error" => return Err(s.error),
+                        _ => std::thread::sleep(std::time::Duration::from_millis(500)),
+                    }
+                }
+                Err("update download wait timeout".into())
+            })();
+            let out = base_dir().join("data").join("update-auto-result.json");
+            let _ = fs::create_dir_all(base_dir().join("data"));
+            let _ = fs::write(&out, serde_json::json!({
+                "ok": result.is_ok(), "detail": result.clone().unwrap_or_else(|e| e),
+            }).to_string());
+            if result.is_ok() {
+                let _ = install_downloaded_update_impl(); // exits process
+            }
+        });
+        return; // relaunched instance (AUTO cleared) runs the smoke hook
+    }
+    if let Ok(marker) = std::env::var("UAC_SMOKE_FILE") {
+        std::thread::spawn(move || {
+            let delay: u64 = std::env::var("UAC_SMOKE_DELAY_MS")
+                .ok().and_then(|v| v.parse().ok()).unwrap_or(4000);
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+            let _ = fs::write(&marker, serde_json::json!({
+                "version": env!("CARGO_PKG_VERSION"),
+                "home": base_dir().to_string_lossy(),
+                "exe": std::env::current_exe().map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
+            }).to_string());
+            std::process::exit(0);
+        });
+    }
 }
 
 // ---- local vault (DPAPI) + encrypted backup package (2026-12-23) ----
@@ -1142,6 +1410,7 @@ $running = [bool](Get-Process -Name $procName -ErrorAction SilentlyContinue)
 
 fn main() {
     migrate_legacy();
+    ci_hooks();
     tauri::Builder::default()
         .manage(Opened(Mutex::new(HashSet::new())))
         .invoke_handler(tauri::generate_handler![
@@ -1160,6 +1429,10 @@ fn main() {
             fetch_api_quota,
             check_update,
             install_update,
+            update_status,
+            start_update_download,
+            cancel_update_download,
+            install_downloaded_update,
             vault_set,
             vault_list,
             vault_get,
@@ -1173,4 +1446,90 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running unified-ai-control");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_compare() {
+        assert!(version_newer("0.4.14", "0.4.13"));
+        assert!(version_newer("v1.0.0", "0.9.9"));
+        assert!(!version_newer("0.4.13", "0.4.13"));
+        assert!(!version_newer("0.4.12", "0.4.13"));
+    }
+    #[test]
+    fn manifest_parse() {
+        let info = parse_manifest(
+            r#"{"version":"0.4.14","url":"https://x/y.exe","sha256":"abc","size":123}"#)
+            .unwrap();
+        assert_eq!(info.version, "0.4.14");
+        assert_eq!(info.size, 123);
+        assert!(parse_manifest("{}").is_err());
+    }
+    #[test]
+    fn local_path_validation() {
+        assert!(valid_local_path(r"C:\Windows\System32\notepad.exe").is_ok());
+        assert!(valid_local_path("relative.exe").is_err());
+        assert!(valid_local_path(r"C:\nope\missing.exe").is_err());
+        assert!(valid_local_path(r"C:\Windows\System32\drivers\etc\hosts").is_err());
+    }
+    // Slow update feed must time out with an error, never hang forever.
+    #[test]
+    fn slow_manifest_times_out() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((_s, _)) = listener.accept() {
+                std::thread::sleep(std::time::Duration::from_secs(30));
+            }
+        });
+        std::env::set_var("UAC_UPDATE_MANIFEST",
+                          format!("http://127.0.0.1:{port}/latest.json"));
+        let t0 = std::time::Instant::now();
+        let r = check_update_impl();
+        std::env::remove_var("UAC_UPDATE_MANIFEST");
+        assert!(r.is_err(), "slow feed should error, got ok");
+        assert!(t0.elapsed().as_secs() < 28, "took {:?}", t0.elapsed());
+    }
+    // Fake local app: copy notepad to a unique exe name + Start Menu
+    // shortcut, then detect -> open -> status -> open again -> kill.
+    #[test]
+    #[cfg(windows)]
+    fn local_app_detect_open_status() {
+        let notepad = PathBuf::from(r"C:\Windows\System32\notepad.exe");
+        if !notepad.exists() { return; }
+        let dir = std::env::temp_dir().join("uac-fakewb");
+        let _ = fs::create_dir_all(&dir);
+        let fake = dir.join("UacFakeWb.exe");
+        fs::copy(&notepad, &fake).unwrap();
+        let appdata = std::env::var("APPDATA").unwrap_or_default();
+        let lnk = PathBuf::from(&appdata)
+            .join(r"Microsoft\Windows\Start Menu\Programs\UacFakeWb.lnk");
+        let script = format!(
+            "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}');\
+             $s.TargetPath='{}';$s.Save()",
+            lnk.to_string_lossy(), fake.to_string_lossy());
+        let mut cmd = Command::new("powershell");
+        cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+        let _ = run_out_t(cmd, None, 20);
+        let found = detect_local_apps_impl(vec!["uacfakewb".to_string()])
+            .expect("detect should succeed");
+        assert!(found.iter().any(|a| a.path.to_lowercase()
+                .ends_with("uacfakewb.exe")),
+            "fake app not detected: {:?}", found.iter().map(|a| &a.path).collect::<Vec<_>>());
+        let path = fake.to_string_lossy().to_string();
+        let opened = open_local_app_impl(path.clone()).expect("open fake app");
+        assert!(opened.running || opened.action == "launched");
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        let st = local_app_status_impl(path.clone());
+        assert!(st.known && st.running, "fake app should be running");
+        let again = open_local_app_impl(path).expect("re-open fake app");
+        assert!(again.running, "already-running app should foreground");
+        let mut kill = Command::new("taskkill");
+        kill.args(["/IM", "UacFakeWb.exe", "/F"]);
+        let _ = kill.output();
+        let _ = fs::remove_file(&lnk);
+    }
 }

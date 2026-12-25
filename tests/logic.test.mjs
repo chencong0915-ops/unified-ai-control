@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, isHttpUrl, clampQuota, normalizeState, localDateStr, quotaLevel, encryptBackup, decryptBackup, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, parseResultFiles, attachResults, healthIssues, classifyQuotaFailure, grabSummaryText, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, isLocalAccount, accountKind, localAccountLabel, isLocalAppPath, LOCAL_APP_HINTS } from "../src/logic.js";
+import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, isHttpUrl, clampQuota, normalizeState, localDateStr, quotaLevel, encryptBackup, decryptBackup, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, parseResultFiles, attachResults, healthIssues, classifyQuotaFailure, grabSummaryText, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, isLocalAccount, accountKind, localAccountLabel, isLocalAppPath, LOCAL_APP_HINTS, updateButtonLabel } from "../src/logic.js";
 const acc = defaultAccounts();
 let n = 0; const ok = (name, fn) => { fn(); n++; console.log("PASS", name); };
 ok("video routes to muse sub accounts first", () => {
@@ -359,6 +359,13 @@ ok("local path validation: exe/lnk absolute only",()=>{
   assert.equal(accountKind({platform:"antigravity",url:""}),"local");
   assert.equal(accountKind({platform:"muse",url:"https://muse.ai/"}),"web");
 });
+ok("update button labels: progress, ready, error, idle",()=>{
+  assert.equal(updateButtonLabel(null),"检查更新");
+  assert.equal(updateButtonLabel({phase:"downloading",version:"0.4.14",percent:42}),
+               "下载新版 v0.4.14 42%(点取消)");
+  assert.match(updateButtonLabel({phase:"ready",version:"0.4.14"}),/重启更新/);
+  assert.match(updateButtonLabel({phase:"error",version:"0.4.14"}),/重试/);
+});
 console.log("ALL TESTS PASS", n);
 // Release gate (version drift / ASCII installer / update+migration safeguards).
 // CI already runs this file, so the gate blocks bad builds with no workflow change.
@@ -366,3 +373,4 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 // fileURLToPath, not .pathname: pathname yields "/D:/..." on Windows.
 execFileSync(process.execPath, [fileURLToPath(new URL("./release-gate.mjs", import.meta.url))], { stdio: "inherit" });
+

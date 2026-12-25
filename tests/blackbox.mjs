@@ -162,6 +162,23 @@ try {
 
   const s = await send("Page.captureScreenshot", { format: "png" });
   fs.writeFileSync(shot, Buffer.from(s.result.data, "base64"));
+
+  // v0.4.11-shape saved state migrates: WorkBuddy empty-url -> local,
+  // doubao web kept, no fake zero quota.
+  await ev(`localStorage.setItem("uac-state", JSON.stringify({accounts:[
+    {id:"wb",name:"WorkBuddy",platform:"workbuddy",capability:"写文",status:"quota_empty",quota:0,quotaFail:5,url:"",note:"keep-me"},
+    {id:"db",name:"豆包",platform:"doubao",capability:"生视频",status:"busy",quota:null,url:"https://www.doubao.com/chat/"},
+    {id:"muse-main",name:"Muse主控",platform:"muse",capability:"主控",status:"available",quota:null,url:"https://muse.ai/"}
+  ],current:"wb",tasks:[]}))`);
+  await send("Page.reload");
+  await sleep(1500);
+  check("v0.4.11 state migrates in UI (wb local, doubao web, no fake 0)", await ev(
+    `(()=>{const t=document.getElementById("accounts").textContent;
+      return t.includes("Windows本地版")&&t.includes("本地版 · 额度未知")&&!t.includes("额度 0")})()`),
+    await ev(`document.getElementById("accounts").textContent.slice(0,200)`));
+  check("update button present, idle label", await ev(
+    `document.getElementById("btnUpdate").textContent==="检查更新"`));
+
   check("no page JS exceptions", errors.length === 0, errors.join(" | ").slice(0, 200));
   ws.close();
 } finally { proc.kill(); server.close(); }
