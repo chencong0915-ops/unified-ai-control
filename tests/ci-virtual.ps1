@@ -5,6 +5,16 @@
 # Any failure throws, so the release publish step never runs.
 param([Parameter(Mandatory = $true)][string]$Installer)
 $ErrorActionPreference = "Stop"
+trap { Write-Host "::error::UAC-VIRTUAL TRAP: $($_.Exception.Message) at $($_.InvocationInfo.ScriptLineNumber)"; exit 1 }
+# Chinese names built from code points: this file is read as ANSI by pwsh
+# (no BOM), literal Chinese would mojibake (root cause of CI #32-37).
+function U($codes) { -join ($codes | ForEach-Object { [char]$_ }) }
+$N_HYJ = U 0x80E1,0x6021,0x541B
+$N_GZH = U 0x9AD8,0x653F,0x7FF0
+$N_DB  = U 0x8C46,0x5305
+$N_MAIN = "Muse" + (U 0x4E3B,0x63A7)
+$N_VIDEO = U 0x751F,0x89C6,0x9891
+$N_WRITE = U 0x5199,0x6587
 function Diag($msg) {
   Write-Host "::error::UAC-VIRTUAL $msg"
   if ($env:GITHUB_STEP_SUMMARY) { Add-Content $env:GITHUB_STEP_SUMMARY "UAC-VIRTUAL $msg" }
@@ -31,11 +41,11 @@ New-Item -ItemType Directory -Force -Path "$homeDir\data", "$homeDir\profiles" |
 # v0.4.11-shape saved state: WorkBuddy empty url, doubao web account.
 $oldState = @{
   accounts = @(
-    @{ id = "wb"; name = "WorkBuddy"; platform = "workbuddy"; capability = "写文"; status = "quota_empty"; quota = 0; quotaFail = 5; url = ""; note = "keep-me" },
-    @{ id = "db"; name = "豆包"; platform = "doubao"; capability = "生视频"; status = "busy"; quota = $null; url = "https://www.doubao.com/chat/" },
-    @{ id = "muse-main"; name = "Muse主控"; platform = "muse"; capability = "主控"; status = "available"; quota = $null; url = "https://muse.ai/" },
-    @{ id = "muse-hu-yijun"; name = "胡怡君"; platform = "muse"; capability = "生视频"; status = "available"; quota = 42; url = "https://muse.ai/"; note = "高政翰" },
-    @{ id = "muse-gao-zhenghan"; name = "高政翰"; platform = "muse"; capability = "生视频"; status = "available"; quota = 7; url = "https://muse.ai/"; note = "胡怡君" }
+    @{ id = "wb"; name = "WorkBuddy"; platform = "workbuddy"; capability = $N_WRITE; status = "quota_empty"; quota = 0; quotaFail = 5; url = ""; note = "keep-me" },
+    @{ id = "db"; name = $N_DB; platform = "doubao"; capability = $N_VIDEO; status = "busy"; quota = $null; url = "https://www.doubao.com/chat/" },
+    @{ id = "muse-main"; name = $N_MAIN; platform = "muse"; capability = "main"; status = "available"; quota = $null; url = "https://muse.ai/" },
+    @{ id = "muse-hu-yijun"; name = $N_HYJ; platform = "muse"; capability = $N_VIDEO; status = "available"; quota = 42; url = "https://muse.ai/"; note = $N_GZH },
+    @{ id = "muse-gao-zhenghan"; name = $N_GZH; platform = "muse"; capability = $N_VIDEO; status = "available"; quota = 7; url = "https://muse.ai/"; note = $N_HYJ }
   )
   current = "wb"; tasks = @()
 } | ConvertTo-Json -Depth 6
@@ -82,7 +92,7 @@ $hy = $st.accounts | Where-Object { $_.id -eq "muse-hu-yijun" }
 $gz = $st.accounts | Where-Object { $_.id -eq "muse-gao-zhenghan" }
 # NOTE: this .ps1 is read by pwsh as ANSI (no BOM), so never compare
 # Chinese literals here -- they mojibake. Length + status prove it.
-Assert ($hy.identityStatus -eq "unverified" -and $hy.identityName.Length -eq 3) "identity migration: crossed label starts unverified (status=$($hy.identityStatus) identityLen=$($hy.identityName.Length))"
+Assert ($hy.identityStatus -eq "unverified" -and $hy.identityName -eq $N_HYJ) "identity migration: crossed label starts unverified (status=$($hy.identityStatus) identityLen=$($hy.identityName.Length))"
 Assert ($hy.quota -eq 42 -and $gz.quota -eq 7) "identity migration keeps quota with profile (hy=$($hy.quota) gz=$($gz.quota))"
 Assert ($wb.identityStatus -eq "unverified") "identity fields stamped on all migrated accounts"
 Assert ((Get-Content "$homeDir\profiles\keep.txt" -Raw) -match "keep-me") "data dir preserved on install"
