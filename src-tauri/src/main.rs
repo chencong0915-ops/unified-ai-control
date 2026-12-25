@@ -1030,6 +1030,38 @@ async fn install_downloaded_update() -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(install_downloaded_update_impl)
         .await.map_err(|e| e.to_string())?
 }
+// C:-copy cleanup (connor 2026-12-25: "清掉,后面都放到e盘下的muse,
+// 安装完就自动清除掉"). Timing is the safety: this code only exists in
+// v0.4.14+, so it can only run once the E: copy is already the new
+// version and running -- never before. Deletes ONLY the exact NSIS
+// default dir, only after verifying it holds our exe + uninstaller,
+// never the data home (E:\muse\shanshui-dispatch). Guard: current exe
+// under E:\muse (connor layout) or UAC_HOME set (CI virtual).
+fn append_log(path: &PathBuf, line: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{}", line);
+    }
+}
+fn cleanup_c_copy() {
+    let exe = match std::env::current_exe() { Ok(e) => e, Err(_) => return };
+    let cur = exe.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let cur_s = cur.to_string_lossy().replace('/', "\\").to_lowercase();
+    if !cur_s.starts_with("e:\\muse\\") && std::env::var("UAC_HOME").is_err() { return; }
+    let local = match std::env::var("LOCALAPPDATA") { Ok(d) => PathBuf::from(d), Err(_) => return };
+    let cdir = local.join("山水相逢调度台");
+    if cdir == cur { return; }
+    if !cdir.join("unified-ai-control.exe").exists() || !cdir.join("uninstall.exe").exists() { return; }
+    let data = base_dir().join("data");
+    let _ = fs::create_dir_all(&data);
+    let log = data.join("update.log");
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs()).unwrap_or(0);
+    match fs::remove_dir_all(&cdir) {
+        Ok(()) => { append_log(&log, &format!("{} cleanup C copy removed {}", stamp, cdir.display())); }
+        Err(e) => { append_log(&log, &format!("{} cleanup C copy FAILED {}: {}", stamp, cdir.display(), e)); }
+    }
+}
 // CI hooks (env-gated, inert in production): smoke marker + full auto-update
 // run so windows-latest can virtually drive install/update paths.
 fn ci_hooks() {
@@ -1451,6 +1483,7 @@ $running = [bool](Get-Process -Name $procName -ErrorAction SilentlyContinue)
 
 fn main() {
     migrate_legacy();
+    cleanup_c_copy();
     ci_hooks();
     tauri::Builder::default()
         .manage(Opened(Mutex::new(HashSet::new())))

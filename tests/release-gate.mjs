@@ -300,6 +300,11 @@ check("ci-virtual non-default-dir update case (E: shape)",
   read("tests/ci-virtual.ps1").includes("old-place")
   && read("tests/ci-virtual.ps1").includes("non-default dir exe overwritten"));
 
+check("C: copy cleanup guarded, exact path, verified contents, logged",
+  mainRs.includes("cleanup_c_copy") && mainRs.includes("cleanup C copy removed")
+  && mainRs.includes('cdir.join("uninstall.exe")')
+  && read("tests/ci-virtual.ps1").includes("C: old copy cleaned"));
+
 if (fails.length) {
   console.error(`\nRELEASE GATE FAILED (${fails.length}):\n- ` + fails.join("\n- "));
   process.exit(1);

@@ -119,6 +119,12 @@ New-Item -ItemType Directory -Force -Path $oldPlace | Out-Null
 $oldExe = Join-Path $oldPlace "unified-ai-control.exe"
 Copy-Item $exePath $oldExe -Force
 $oldMtime = (Get-Item $oldExe).LastWriteTimeUtc
+# Fake C: copy (NSIS default dir) as on connor PC: must be cleaned only
+# AFTER the new version runs from the non-default (E:-shape) dir.
+$cCopy = Join-Path $env:LOCALAPPDATA "山水相逢调度台"
+New-Item -ItemType Directory -Force -Path $cCopy | Out-Null
+Set-Content (Join-Path $cCopy "unified-ai-control.exe") "old-c-copy" -Encoding utf8
+Set-Content (Join-Path $cCopy "uninstall.exe") "uninst" -Encoding utf8
 try {
   Stage "in-app auto-update v$ver -> v$nextVer (local feed, non-default dir)"
   $smoke2 = Join-Path $env:RUNNER_TEMP "smoke2.json"
@@ -138,6 +144,10 @@ try {
   Assert (Test-Path "$homeDir\data\update.log") "update.log written"
   $ulog = Get-Content "$homeDir\data\update.log" -Raw
   Assert ($ulog -match [regex]::Escape($oldPlace) -and $ulog -match "updated=True") "update.log proves install dir = old-place, updated=True"
+  Assert (-not (Test-Path $cCopy)) "C: old copy cleaned after new version runs from non-default dir"
+  Assert ((Get-Content "$homeDir\profiles\keep.txt" -Raw) -match "keep-me") "data dir intact after C: cleanup"
+  $leftSetup = Get-ChildItem "$homeDir\updates" -Filter "*-setup.exe" -ErrorAction SilentlyContinue
+  Assert (-not $leftSetup) "downloaded installer cleaned after update"
   Write-Host (Get-Content "$homeDir\data\update.log" -Raw)
 } finally {
   Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
