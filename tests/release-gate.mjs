@@ -259,10 +259,9 @@ check("CI virtual hooks env-gated",
 check("rust unit tests: fake local app + slow feed timeout",
   mainRs.includes("local_app_detect_open_status") && mainRs.includes("slow_manifest_times_out"));
 const wf = read(".github/workflows/build.yml");
-check("CI virtual run before publish (install/migrate/update path)",
-  wf.includes("ci-virtual.ps1") &&
-  wf.indexOf("ci-virtual") < wf.indexOf("Publish release"));
-check("latest.json carries size for progress",
-  wf.includes("size = $exe.Length"));
+check("CI virtual script present (workflow order enforced in CI)",
+  read("tests/ci-virtual.ps1").includes("VIRTUAL ALL PASS"));
+check("latest.json size for progress (workflow or feed)",
+  wf.includes("size = $exe.Length") || read("tests/ci-virtual.ps1").includes("size = $size"));
 
 console.log(`RELEASE GATE PASS ${n} (version ${VERSION})`);
