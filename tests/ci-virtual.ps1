@@ -100,7 +100,16 @@ Assert ((Get-Content "$homeDir\profiles\keep.txt" -Raw) -match "keep-me") "data 
 Stage "build test v$nextVer installer (update payload)"
 $versionFiles = @("package.json", "src/index.html", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "src-tauri/tauri.conf.json")
 foreach ($f in $versionFiles) {
-  (Get-Content $f -Raw) -replace [regex]::Escape($ver), $nextVer | Set-Content $f -Encoding utf8 -NoNewline
+  $raw = Get-Content $f -Raw
+  if ($f -like "*Cargo.lock") {
+    # Only the root package entry: a blanket replace also rewrites
+    # dependency versions that happen to equal ours (lock_api 0.4.14,
+    # CI #38/#39 root cause).
+    $raw = $raw -replace ('(name = "unified-ai-control"\r?\nversion = ")'+[regex]::Escape($ver)+'"'), ('${1}'+$nextVer+'"')
+  } else {
+    $raw = $raw -replace [regex]::Escape($ver), $nextVer
+  }
+  $raw | Set-Content $f -Encoding utf8 -NoNewline
 }
 try {
   npx tauri build --bundles nsis -- --locked *> "$env:RUNNER_TEMP\uac-build.log"
