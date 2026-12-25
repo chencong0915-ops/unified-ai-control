@@ -186,7 +186,8 @@ Remove-Item $smoke3 -ErrorAction SilentlyContinue
 $env:UAC_SMOKE_FILE = $smoke3; $env:UAC_SMOKE_DELAY_MS = "12000"
 $env:UAC_UPDATE_MANIFEST = "http://127.0.0.1:9/latest.json"
 $t0 = Get-Date
-Start-Process $exePath | Out-Null
+# Default-dir copy was cleaned above (by design); launch old-place exe.
+Start-Process $oldExe | Out-Null
 Wait-File $smoke3 45 "offline-feed launch smoke"
 $elapsed = ((Get-Date) - $t0).TotalSeconds
 Assert ($elapsed -lt 40) "app started and exited smoke in ${elapsed}s despite dead feed"
