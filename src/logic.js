@@ -208,7 +208,7 @@ export function normalizeState(raw, fallback) {
     }
   }
   for (const seed of defaultAccounts().filter(a => ["胡政翰", "胡怡君", "高政翰"].includes(a.name)))
-    if (!accounts.some(a => a.name === seed.name)) accounts.push(seed);
+    if (!accounts.some(a => a.id === seed.id)) accounts.push(seed);
   const tasks = Array.isArray(s.tasks) ? s.tasks.filter(t => t && t.id && t.title) : [];
   const current = accounts.some(a => a.id === s.current) ? s.current
     : (accounts.find(a => a.id === "muse-main") || accounts[0]).id;
@@ -474,6 +474,7 @@ export function grabSummaryText(results){
 // assume 1 shot ~= 5% unless history says otherwise (labelled estimate in UI)
 export function forecastShots(a, costPerShot=70){
   if(isLocalAccount(a)) return null;
+  if(quotaLevel(a).stale) return null; // old data: no forecast, refresh first
   if(a.quotaValue!=null && a.quotaUnit==="points") return Math.floor(a.quotaValue/Math.max(1,costPerShot));
   if(a.quota!=null) return Math.floor(a.quota/5);
   return null;
@@ -699,6 +700,41 @@ export function renameAccountIdentity(accounts, a, newName, at = new Date().toIS
   a.name = name; a.identityName = name;
   verifyIdentity(a, at);
   return { ok: true };
+}
+
+// ---- left-rail rename + data alignment (v0.4.15) ----
+// name = editable display label; identityName = actual logged-in
+// account (only set by identity check). Renaming the label never
+// changes identity, profile or quota. Label != identity is shown
+// red in the rail so a nickname can never impersonate the real login.
+export function renameDisplayName(accounts, a, newName) {
+  const name = String(newName || "").trim().slice(0, 24);
+  if (!name) return { ok: false, error: "显示名不能为空" };
+  const dup = (accounts || []).find(x => x.id !== a.id && x.name === name);
+  if (dup) return { ok: false, error: "已有账号显示名叫「" + name + "」,换一个能区分的" };
+  a.name = name;
+  return { ok: true, labelMismatch: labelIdentityMismatch(a) };
+}
+export function labelIdentityMismatch(a) {
+  return !!(a && a.identityName && a.name !== a.identityName);
+}
+export function identityBadge(a) {
+  if (labelIdentityMismatch(a))
+    return { status: "mismatch", text: "实际登录:" + a.identityName + "(显示名不同)" };
+  return identityLabel(a);
+}
+// Local-time quota timestamp (quotaAt is UTC ISO; slicing it showed
+// UTC clock, 8h off for connor). Returns MM-DD HH:mm local or "".
+export function quotaTimeLabel(a) {
+  const d = new Date(a?.quotaAt || "");
+  if (isNaN(d)) return "";
+  const p = n => String(n).padStart(2, "0");
+  return p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+}
+// Accounts whose data needs alignment: stale quota or unverified identity.
+export function alignTargets(accounts, now = Date.now()) {
+  return (accounts || []).filter(a => !isLocalAccount(a) && (a.url || a.apiKey) &&
+    (quotaLevel(a, now).stale || identityStatusOf(a) !== "verified"));
 }
 
 // Background auto-update button label (v0.4.13): download happens in the

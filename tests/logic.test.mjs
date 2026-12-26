@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, isHttpUrl, clampQuota, normalizeState, localDateStr, quotaLevel, encryptBackup, decryptBackup, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, parseResultFiles, attachResults, healthIssues, classifyQuotaFailure, grabSummaryText, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, isLocalAccount, accountKind, localAccountLabel, isLocalAppPath, LOCAL_APP_HINTS, updateButtonLabel, identityLabel, identityStatusOf, verifyIdentity, markIdentityMismatch, swapAccountIdentity, renameAccountIdentity, pickReviewer, validateDispatch, acceptanceItems, canCloseTask, buildReviewHandoff, parseReturnPack, reworkTask, gateOf, outerState, validateBatch, SAMPLE_SEVEN } from "../src/logic.js";
+import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, isHttpUrl, clampQuota, normalizeState, localDateStr, quotaLevel, encryptBackup, decryptBackup, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, parseResultFiles, attachResults, healthIssues, classifyQuotaFailure, grabSummaryText, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, isLocalAccount, accountKind, localAccountLabel, isLocalAppPath, LOCAL_APP_HINTS, updateButtonLabel, identityLabel, identityStatusOf, verifyIdentity, markIdentityMismatch, swapAccountIdentity, renameAccountIdentity, pickReviewer, validateDispatch, acceptanceItems, canCloseTask, buildReviewHandoff, parseReturnPack, reworkTask, gateOf, outerState, validateBatch, SAMPLE_SEVEN, renameDisplayName, identityBadge, quotaTimeLabel, alignTargets } from "../src/logic.js";
 const acc = defaultAccounts();
 let n = 0; const ok = (name, fn) => { fn(); n++; console.log("PASS", name); };
 ok("video routes to muse sub accounts first", () => {
@@ -215,7 +215,7 @@ ok("result files parsed and attached",()=>{const t={results:[]};
   assert.equal(t.results.length,2);assert.equal(parseResultFiles("no file").length,0);});
 ok("health issues + forecast",()=>{const a=defaultAccounts();a[1].quota=5;a[2].quotaFail=3;
   const h=healthIssues(a);assert.ok(h.some(x=>/额度低/.test(x.issue)));assert.ok(h.some(x=>/抓取失败/.test(x.issue)));
-  assert.equal(forecastShots({quotaValue:700,quotaUnit:"points"}),10);assert.equal(forecastShots({quota:50}),10);});
+  const fresh=new Date().toISOString();assert.equal(forecastShots({quotaValue:700,quotaUnit:"points",quotaAt:fresh}),10);assert.equal(forecastShots({quota:50,quotaAt:fresh}),10);});
 ok("daily report + board",()=>{const today=localDateStr(new Date());
   const tasks=[{createdAt:new Date().toISOString(),status:"done",capability:"生视频",accountName:"胡政翰"},
     {createdAt:new Date().toISOString(),status:"blocked",capability:"生图",accountName:"胡怡君"}];
@@ -466,6 +466,31 @@ ok("knowledge gates G0-G4 + seven items + batch gate",()=>{
   assert.match(validateBatch(5,false).error,/G3批量门禁/);
   assert.equal(validateBatch(5,true).ok,true);
   assert.equal(validateBatch(1,false).ok,true);
+});
+ok("rename display: identity/quota untouched, badge red on mismatch",()=>{
+  const a=defaultAccounts(); const hy=a.find(x=>x.id==="muse-hu-yijun");
+  hy.identityName="高政翰"; hy.quotaValue=14; hy.quotaUnit="points";
+  assert.equal(identityBadge(hy).status,"mismatch");
+  assert.match(identityBadge(hy).text,/实际登录:高政翰/);
+  const r=renameDisplayName(a,hy,"视频2号");
+  assert.equal(r.ok,true); assert.equal(hy.name,"视频2号");
+  assert.equal(hy.identityName,"高政翰"); assert.equal(hy.quotaValue,14);
+  assert.equal(renameDisplayName(a,hy,"胡政翰").ok,false); // dup display refused
+  assert.equal(renameDisplayName(a,hy,"  ").ok,false);
+});
+ok("renamed seed account not resurrected by normalizeState",()=>{
+  const a=defaultAccounts(); a.find(x=>x.id==="muse-hu-zhenghan").name="视频1号";
+  const st=normalizeState(JSON.stringify({accounts:a,tasks:[],current:"muse-main"}));
+  assert.equal(st.accounts.filter(x=>x.id==="muse-hu-zhenghan").length,1);
+  assert.equal(st.accounts.some(x=>x.name==="胡政翰"),false);
+});
+ok("stale quota: no forecast, align targets named, local time label",()=>{
+  const a=defaultAccounts(); const hz=a.find(x=>x.id==="muse-hu-zhenghan");
+  hz.quota=100; hz.quotaAt="2026-12-25T00:02:00.000Z";
+  assert.equal(forecastShots(hz),null);
+  assert.ok(alignTargets(a).some(x=>x.id==="muse-hu-zhenghan"));
+  assert.match(quotaTimeLabel(hz),/^12-25 \d{2}:\d{2}$/);
+  assert.equal(quotaTimeLabel({quotaAt:""}),"");
 });
 console.log("ALL TESTS PASS", n);
 // Release gate (version drift / ASCII installer / update+migration safeguards).

@@ -83,7 +83,7 @@ body.dark aside.left.collapsed .acct.sel{background:#273449;border-color:#5b8cff
 body.dark aside.left.collapsed .group-h::after{background:#374151;color:#cbd5e0}
 body.dark .acct .dot{border-color:#1f2937}
 aside.left.collapsed .btnrow,aside.left.collapsed .hint,
-aside.left.collapsed .acct .name,aside.left.collapsed .acct .tag,aside.left.collapsed .acct .quota{display:none}
+aside.left.collapsed .acct .name,aside.left.collapsed .acct .tag,aside.left.collapsed .acct .quota,aside.left.collapsed [data-rename]{display:none}
 .hub-entry{display:none}
 aside.left.collapsed .hub{padding:6px 4px;margin-bottom:8px;border-radius:14px;text-align:center}
 aside.left.collapsed .hub h3,aside.left.collapsed .plats{display:none}
@@ -155,7 +155,7 @@ body.dark .board .col{background:#273449}.wall{display:grid;grid-template-column
     </div>
     <div class="btnrow">
       <button class="primary" id="btnAddAcct">+ 添加账号</button>
-      <button id="btnManage">账号管理</button>
+      <button id="btnManage">账号管理</button><button id="btnAlign" title="后台刷新全部账号额度,不切你正在用的页面;抓不到标未知">数据拉齐</button>
     </div>
     <div id="identityBar"></div>
     <div id="accounts"></div>
@@ -184,7 +184,7 @@ body.dark .board .col{background:#273449}.wall{display:grid;grid-template-column
 
 <script src="./vendor/tesseract.min.js"></script>
 <script type="module">
-import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, normalizeState, isHttpUrl, clampQuota, localDateStr, parseQuotaText, parseApiQuota, formatQuota, compareVersion, QUOTA_DEFAULTS, quotaLevel, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, attachResults, healthIssues, quotaAlerts, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, encryptBackup, decryptBackup, bytesToB64, b64ToBytes, accountAvatarLabel, isAvatarDataUrl, squareCrop, classifyQuotaFailure, grabSummaryText, acceptQuota , isLocalAccount, accountKind, LOCAL_APP_HINTS, localAccountLabel, isLocalAppPath, updateButtonLabel, identityLabel, identityStatusOf, verifyIdentity, markIdentityMismatch, swapAccountIdentity, renameAccountIdentity, TASK_STAGES, pickReviewer, validateDispatch, acceptanceItems, canCloseTask, buildReviewHandoff, parseReturnPack, reworkTask, gateOf, outerState, validateBatch } from "./logic.js";
+import { PLATFORMS, CAPABILITIES, defaultAccounts, routeAccount, buildHandoff, todaySummary, slugId, normalizeState, isHttpUrl, clampQuota, localDateStr, parseQuotaText, parseApiQuota, formatQuota, compareVersion, QUOTA_DEFAULTS, quotaLevel, sortedAccounts, moveAccount, groupAccounts, searchAll, makeRetry, versionChain, attachResults, healthIssues, quotaAlerts, forecastShots, dailyReport, progressBoard, batchPlan, buildRelayPrompt, logOp, exportConfig, importConfig, encryptBackup, decryptBackup, bytesToB64, b64ToBytes, accountAvatarLabel, isAvatarDataUrl, squareCrop, classifyQuotaFailure, grabSummaryText, acceptQuota , isLocalAccount, accountKind, LOCAL_APP_HINTS, localAccountLabel, isLocalAppPath, updateButtonLabel, identityLabel, identityStatusOf, verifyIdentity, markIdentityMismatch, swapAccountIdentity, renameAccountIdentity, TASK_STAGES, pickReviewer, validateDispatch, acceptanceItems, canCloseTask, buildReviewHandoff, parseReturnPack, reworkTask, gateOf, outerState, validateBatch, renameDisplayName, identityBadge, quotaTimeLabel, alignTargets } from "./logic.js";
 const T = window.__TAURI__?.core;
 const invoke = async (cmd, args) => { if (!T) throw new Error("browser-preview"); return T.invoke(cmd, args); };
 let state = { accounts: defaultAccounts(), tasks: [], platforms: PLATFORMS, ui: { leftCollapsed: false, rightCollapsed: false }, queueDir: "E:\\muse\\agent-queue", current: "muse-main" };
@@ -257,14 +257,15 @@ function render(){
     <div class="acct ${a.id===state.current?"sel":""}" data-acct="${esc(a.id)}" draggable="true" aria-label="${esc(a.name)}" data-tip="${esc(a.name)}|${esc(plat(a.platform).name)} · ${esc(a.capability)} · ${statusName(a.status)}|${isLocalAccount(a)?localAccountLabel(a,localRunning[a.id]):a.quotaText?"额度 "+esc(a.quotaText):a.quota!=null?"额度 "+a.quota+"%":"额度 未知"}${idx<9?" · Ctrl+"+(idx+1):""}">
       <div class="row"><div class="avatar-wrap"><div class="avatar" style="background:${esc(plat(a.platform).color)}">${isAvatarDataUrl(a.avatar)?`<img src="${a.avatar}" alt="">`:esc(accountAvatarLabel(a.name))}</div><span class="plat-badge">${esc(plat(a.platform).short)}</span>
       <div class="dot" style="background:${statusColor(a.status)}" title="${statusName(a.status)}"></div></div>
-      <div class="name">${esc(a.name)}${a.id==="muse-main"?" 👑":""}${idx<9?`<span class="kbd">Ctrl+${idx+1}</span>`:""}</div></div>
-      <span class="tag">${esc(a.capability)}</span>${isLocalAccount(a)?`<span class="tag">Windows本地版</span>`:""}${(a.tags||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join("")}<div><span class="idbadge ${identityLabel(a).status}">${esc(identityLabel(a).text)}</span></div>${a.note?`<div class="quota">备注:${esc(a.note)}</div>`:""}${forecastShots(a)!=null?`<div class="quota">预计还能生成约 ${forecastShots(a)} 镜(估算)</div>`:""}
+      <div class="name">${esc(a.name)}${a.id==="muse-main"?" 👑":""}${idx<9?`<span class="kbd">Ctrl+${idx+1}</span>`:""}</div><button data-rename="${esc(a.id)}" title="修改显示名(实际登录身份单独显示,改名不改身份)" style="padding:2px 7px;font-size:11px;flex:none">改名</button></div>
+      <span class="tag">${esc(a.capability)}</span>${isLocalAccount(a)?`<span class="tag">Windows本地版</span>`:""}${(a.tags||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join("")}<div><span class="idbadge ${identityBadge(a).status}">${esc(identityBadge(a).text)}</span></div>${a.note?`<div class="quota">备注:${esc(a.note)}</div>`:""}${forecastShots(a)!=null?`<div class="quota">预计还能生成约 ${forecastShots(a)} 镜(估算)</div>`:""}
       ${isLocalAccount(a)
         ? `<div class="quota"><span title="本地版不抓额度">🖥</span><span>${localAccountLabel(a, localRunning[a.id])}${a.localPath?"":" · 未绑定应用,点开自动探测"}</span></div>`
         : `<div class="quota"><span title="额度状态">${{ok:"🟢",low:"🟠",empty:"🔴",unknown:"⚪"}[ql.level]}</span><div class="bar"><i style="width:${Math.max(0,Math.min(100,a.quota??0))}%;background:${barColor}"></i></div>
-      <span>${a.quotaText ? "额度 "+esc(a.quotaText) : a.quota!=null ? "额度 "+a.quota+"%" : "额度 未知(未抓到)"}${a.quotaAt ? " · "+esc(a.quotaAt.replace("T"," ").slice(5,16)) : ""}${a.quotaSource==="ocr"?" · 后台识别":a.quotaSource==="api"?" · API":""}${a.status==="busy"?" · 忙碌":""}${ql.level==="low"?" · 额度低":ql.level==="empty"?" · 额度完":""}${ql.stale&&a.quotaAt?" · 数据旧":""}</span></div>`}
+      <span>${a.quotaText ? "额度 "+esc(a.quotaText) : a.quota!=null ? "额度 "+a.quota+"%" : "额度 未知(未抓到)"}${a.quotaAt ? " · "+esc(quotaTimeLabel(a)) : ""}${a.quotaSource==="ocr"?" · 后台识别":a.quotaSource==="api"?" · API":""}${a.status==="busy"?" · 忙碌":""}${ql.level==="low"?" · 额度低":ql.level==="empty"?" · 额度完":""}${ql.stale&&a.quotaAt?" · 数据旧":""}</span></div>`}
     </div>`; }).join("");
   document.querySelectorAll("[data-acct]").forEach(el => el.onclick = () => selectAccount(el.dataset.acct));
+  document.querySelectorAll("[data-rename]").forEach(b => b.onclick = e => { e.stopPropagation(); openRename(b.dataset.rename); });
 
   const tf = window.__taskFilter || "all";
   const shown = searchAll([],state.tasks,_q).tasks.filter(t => tf==="all" ? true : tf==="running" ? (t.status==="running"||t.status==="queued"||t.status==="blocked"||t.status==="pending") : t.status===tf);
@@ -564,6 +565,21 @@ function openAddPlatform(){
     save(); render(); closeModal();
   };
 }
+function openRename(id){
+  const a = state.accounts.find(x => x.id === id); if (!a) return;
+  openModal(`<h2>修改显示名</h2>
+    <p class="hint">显示名随便改、保存即生效;实际登录身份「${esc(a.identityName || a.name)}」单独显示,改名不会改身份、登录和额度。显示名与实际登录不同时左栏红标提示。</p>
+    <label>显示名</label><input id="rnName" value="${esc(a.name)}" maxlength="24">
+    <div class="foot"><button id="rnCancel">取消</button><button class="primary" id="rnOk">保存</button></div>`);
+  $("rnCancel").onclick = closeModal;
+  $("rnOk").onclick = () => {
+    const r = renameDisplayName(state.accounts, a, $("rnName").value);
+    if (!r.ok) return toast(r.error);
+    logOp(state, "改显示名 " + a.id + " -> " + a.name);
+    save(); render(); closeModal();
+    toast(r.labelMismatch ? "已保存。注意:显示名与实际登录「" + a.identityName + "」不同,左栏已红标" : "已保存显示名「" + a.name + "」");
+  };
+}
 function openManage(){
   openModal(`<h2>账号管理</h2><p class="hint">头像:点「截取头像」打开该账号页面截图后框选头像区域,或「上传头像」选图;只存本机,不注入脚本、不读cookie。网页版额度全自动抓取,不用手动登记;Windows 本地版(如 WorkBuddy/豆包桌面版)选「Windows本地版」,自动探测或选一次 exe 绑定,派单复制交接包并打开应用、你粘贴确认发送(半自动),额度显示未知不抓假0,原生应用单实例单登录。豆包可在这里从网页版切到本地版,原登记不丢。数苗API填一次密钥后走接口自动拉,密钥只存本机。<br><b>身份对齐:</b>左栏名字是手工标签,可能和实际登录的号对不上(额度也会记错号)。逐个点「打开核对」,看页面实际账号名,一致就锁定;不一致可与另一条目交换名字(登录和额度不动,只换标签)或改成实际账号名。对不上的号暂停自动派单。</p><br>` +
     state.accounts.map(a => `<div class="mrow" style="flex-wrap:wrap"><div class="avatar" style="background:${esc(plat(a.platform).color)};width:32px;height:32px">${isAvatarDataUrl(a.avatar)?`<img src="${a.avatar}" alt="">`:esc(accountAvatarLabel(a.name))}</div><b style="flex:1;min-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(a.name)}">${esc(a.name)}</b>
@@ -835,7 +851,7 @@ $("hubManage").onclick = openManage;
 $("newTask").onclick = openNewTask;
 $("allTasks").onclick = () => toast("任务都在右栏,最近 8 条;完整记录在 data/state.json");
 // ---- quota auto-grab (zero manual routine) + auto-update ----
-const APP_VERSION = "0.4.14";
+const APP_VERSION = "0.4.15";
 $("verTag").textContent = "v" + APP_VERSION;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let ocrWorker = null;
@@ -950,6 +966,11 @@ async function grabAll(reason){
   toast(grabSummaryText(results), 12000);
 }
 $("btnQuota").onclick = () => grabAll("manual-refresh");
+$("btnAlign").onclick = () => {
+  const need = alignTargets(state.accounts);
+  toast(need.length ? "数据拉齐:后台刷新 " + need.length + " 个号(" + need.map(a=>a.name).join("、") + "),不切你正在用的页面;身份未核对的号抓完去账号管理点「打开核对」" : "数据已齐:额度都是2小时内、身份都已核对", 6000);
+  grabAll("manual-align");
+};
 // startup: first grab after login pages settle, then every 30 minutes
 setTimeout(() => grabAll("startup"), 15000);
 setInterval(() => grabAll("interval"), 30 * 60 * 1000);

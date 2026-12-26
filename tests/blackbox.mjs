@@ -223,6 +223,16 @@ try {
     await ev(`document.querySelector('[data-acct="muse-hu-yijun"]').textContent`));
   await ev(`document.getElementById("idClose").click()`);
   await sleep(200);
+  check("align button present in left rail", await ev(
+    `document.getElementById("btnAlign")?.textContent==="数据拉齐"`));
+  await ev(`document.querySelector('[data-rename="muse-hu-zhenghan"]').click()`);
+  await sleep(300);
+  await ev(`document.getElementById("rnName").value="视频1号";document.getElementById("rnOk").click()`);
+  await sleep(300);
+  check("left-rail rename saves display, identity shown red separately", await ev(
+    `(()=>{const t=document.querySelector('[data-acct="muse-hu-zhenghan"]').textContent;
+      return t.includes("视频1号")&&t.includes("实际登录:胡政翰")})()`),
+    await ev(`document.querySelector('[data-acct="muse-hu-zhenghan"]').textContent`));
   check("update button present, idle label", await ev(
     `document.getElementById("btnUpdate").textContent==="检查更新"`));
 
